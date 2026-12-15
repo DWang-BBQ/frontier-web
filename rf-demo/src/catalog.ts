@@ -1,0 +1,20 @@
+import { AudioLines, CircuitBoard, CodeXml, FileCheck2, FileSearch, GitFork, Radio, ScanLine, ShieldCheck, Sparkles } from 'lucide-react'
+import type { Flow } from './runs'
+
+export const icons = {
+  sdd: CodeXml, fir: AudioLines, pa: Radio, cp: ScanLine, review: FileCheck2, dt: ShieldCheck,
+  graphify: GitFork, board: CircuitBoard, logs: FileSearch, skill: Sparkles,
+}
+
+export const descriptions: Record<Flow, string> = {
+  sdd: '从需求、详设、实现和回归到发布',
+  fir: '配置低通滤波器，预览并生成定点系数',
+  pa: '对比 PA 曲线，定位 DPD 异常',
+  cp: 'LMBA 双路输入 · 对比供方数据中的幅度与相位关系',
+  review: '审查代码变更，定位风险和相关代码',
+  dt: '选择版本与用例范围，查看测试结果和门禁结论',
+  graphify: '查看代码架构，沿调用关系探索上下游模块',
+  board: '选择单板与固件，模拟验证射频用例',
+  logs: '筛选射频 UT 的运行事件，回看异常上下文',
+  skill: '从关联工单中选择一个已启用的 Skill',
+}

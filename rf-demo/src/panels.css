@@ -1,0 +1,169 @@
+/* Configuration, drawers and dialogs */
+.wb-overlay,.wb-shade {position:fixed; inset:0; background:#101f3e4a; backdrop-filter:blur(2px); z-index:48; display:flex; align-items:center; justify-content:center; padding:16px}
+.wb-shade {z-index:31}
+.wb-modal {background:white; border-radius:16px; width:min(470px,100%); max-height:90dvh; overflow:auto; padding:18px 22px; box-shadow:0 18px 70px #0f204625}
+.wb-modal>.wb-row {margin-bottom:14px}
+.pick-flow {min-height:75px; padding:12px 5px; font-weight:600}
+.pick-flow small {font-weight:400; margin-top:3px; white-space:normal}
+.wb-modal .inbox {border:none;padding:0;box-shadow:none}
+.wb-modal .inbox h2 {font-size:13px}
+.wb-toast {position:fixed; left:50%; bottom:32px; transform:translateX(-50%); z-index:80; background:var(--ink); color:white; gap:8px; font-size:13px; padding:12px 18px; border-radius:10px; box-shadow:0 4px 12px #16294728}
+.wb-setup {display:grid;grid-template-columns:minmax(320px,.9fr) minmax(0,1.32fr);gap:20px;align-items:start}
+.wb-stack {display:flex;flex-direction:column;gap:18px;min-width:0}
+.wb-card:is(.wb-form,.wb-plan,.wb-plot,.wb-history) {padding:22px}
+.wb-form {display:flex;flex-direction:column;gap:16px}
+.wb-form label {display:flex;flex-direction:column;min-width:0;gap:7px;color:#4a5c78;font-size:13px;font-weight:500}
+.wb-form input:not([type=checkbox]),.wb-form select,.wb-form textarea {display:block;width:100%;background:white;border:1px solid #d9e1ed;border-radius:8px;padding:9px 10px;font-size:13px;color:#203453;font-weight:400}
+.wb-form input[type=checkbox] {accent-color:var(--blue)}
+.wb-form label.wb-check {display:flex;flex-direction:row;align-items:center;font-size:12px;font-weight:400}
+.wb-form p {margin:0; padding:12px; background:var(--paper);border-radius:8px}
+.wb-form>small,.wb-plot>small {font-size:11px; color:#77869d}
+.wb-form>.wb-btn {height:41px}
+.fir-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.wb-plot .chart-key {margin:16px 0 10px}
+.wb-plot .chart-key small {margin-left:auto;margin-right:0}
+.wb-tabs {display:flex;align-items:center;flex-wrap:wrap;gap:3px;padding:3px;border-radius:8px;background:#f1f4f9}
+.wb-tabs button {font-size:12px;padding:5px 12px;border-radius:6px;color:#5d6d87}
+.wb-tabs button[aria-pressed=true] {color:#263653;background:white;box-shadow:0 1px 4px #12285b19}
+.wb-step {display:flex;width:100%;gap:12px;padding:15px 0;text-align:left;font-size:13px;color:#273956}
+.wb-step+.wb-step {border-top:1px solid #edf1f6}
+.wb-step b {display:grid;place-items:center;height:26px;width:26px;background:#eef3ff;color:#3061e3;font-size:12px;border-radius:8px}
+.wb-step>div {flex:1}
+.wb-step small {font-size:12px;color:var(--muted);display:block;margin-top:3px}
+.wb-step em {display:flex;align-items:center;gap:4px;color:#b87818;background:#fff6e8;padding:3px 8px;font-style:normal;font-size:11px;border-radius:6px}
+.wb-step>svg,.wb-step>span {color:var(--muted);font-size:12px}
+.wb-step.active svg {animation:spin 1.5s linear infinite}
+@keyframes spin {to{transform:rotate(360deg)}}
+.wb-step:disabled {opacity:.66}
+.wb-step.finished>svg {color:#069b80}
+.wb-step.active,.wb-step.active>svg,.wb-step.active>span,.wb-step.finished span {color:var(--blue)}
+.wb-step.active:disabled {opacity:1}
+.wb-step.finished:hover {background:#f8faff}
+.wb-history button,.rf-related>button {display:flex;align-items:center;gap:8px;justify-content:space-between;padding:12px 0;font-size:13px;text-align:left;width:100%;border-bottom:1px solid #edf1f6}
+.rf-related>button span:last-child {white-space:nowrap;color:var(--blue)}
+.wb-history button:last-child {border:0;padding-bottom:0}
+.wb-modal .wb-history {gap:0}
+.panel-note {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:#f0f5ff;color:#395d9e;border-radius:11px;padding:12px 16px;font-size:13px}
+.drawer-bg {justify-content:flex-end;padding:0}
+.run-detail {display:flex;flex-direction:column;width:min(580px,100%);height:100%;background:white;box-shadow:-10px 0 60px #203c6715;animation:slide-in .2s ease-out}
+@keyframes slide-in {from{transform:translateX(25px);opacity:.6}}
+.drawer-top {padding:13px 22px;border-bottom:1px solid var(--line);font-size:13px;color:#536680}
+.detail-body {overflow:auto;flex:1;padding:24px;font-size:13px;overflow-wrap:anywhere}
+.detail-body h2 {font-size:18px}
+.run-meta {margin:16px 0;font-size:12px;color:var(--muted);gap:15px;flex-wrap:wrap}
+.run-input {padding:12px 16px;color:#465a76;font-size:13px;line-height:1.8;border-radius:9px;background:#f5f7fb;margin-bottom:20px}
+.run-detail progress {width:100%;height:6px;appearance:none;display:block;margin:10px 0 20px;accent-color:var(--blue)}
+.run-detail progress::-webkit-progress-bar {background:#e8eef7;border-radius:6px}
+.run-detail progress::-webkit-progress-value {background:var(--blue);border-radius:6px;transition:width .4s}
+.decision {padding:16px;border-radius:10px;background:#f1f6ff;color:#204589;margin:18px 0}
+.decision.blocked {background:#fff3f0;color:#bb433c}
+.decision p {white-space:pre-wrap;line-height:1.75;font-size:13px;margin-top:7px}
+.decision div {margin-top:14px}
+.detail-tabs {display:flex;gap:24px;margin-top:18px;border-bottom:1px solid var(--line)}
+.detail-tabs button {color:#5c6a83;font-weight:500;padding:9px 0;border-bottom:2px solid transparent}
+.detail-tabs button[aria-pressed=true] {border-color:var(--blue);color:var(--blue)}
+.run-log,.files pre {font-size:12px;padding:13px 15px;background:#17243c;color:#e2ecff;line-height:1.9;margin-top:14px;border-radius:9px;white-space:pre-wrap;max-height:340px;overflow:auto}
+.run-log time {color:#a0ccff;margin-right:11px}
+.files>button:not(.wb-btn) {display:inline-flex;align-items:center;gap:6px;border-radius:7px;padding:7px 10px;font-size:12px;margin:12px 6px 0 0;color:#4d6484;border:1px solid var(--line)}
+.files>button[aria-pressed=true] {color:var(--blue);background:var(--soft);border-color:#afc4f7}
+.files .wb-btn {margin-top:12px}
+.run-detail footer {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;padding:16px 22px;gap:9px;border-top:1px solid var(--line)}
+@media(min-width:981px) {
+  .is-collapsed {--rail:72px}
+  .is-collapsed .wb-logo {padding:0;justify-content:center}
+  .is-collapsed .wb-side :is(small,strong,span,nav b,.wb-profile div) {display:none}
+  .is-collapsed .wb-profile {padding-inline:0;justify-content:center}
+}
+@media(max-width:1210px) {
+  .wb-shell {--rail:192px;--pad:22px}
+  .wb-side nav {padding-inline:10px}
+  .wb-side nav button {font-size:13px}
+  .wb-tools {gap:12px}
+  .wb-search {width:215px}
+  .dash-top {grid-template-columns:minmax(0,1.7fr) minmax(282px,1fr);gap:14px}
+  .spectrum,.inbox {padding-inline:16px}
+  .rf-stats strong {font-size:20px;gap:3px}
+  .rf-stats>div+div {padding-left:10px}
+  .run-grid {grid-template-columns:minmax(170px,2fr) 66px 82px minmax(108px,1fr) 90px 68px 14px;gap:10px;padding-inline:16px}
+  .run-name {font-size:13px;gap:8px}
+  .inbox button {gap:9px}
+  .inbox button strong {font-size:13px}
+  .todo-icon {width:32px;height:32px}
+  .wb-setup {gap:14px}
+}
+@media(max-height:790px) {
+  .wb-side nav>div+div {margin-top:16px}
+  .wb-side nav button {height:37px}
+  .wb-logo {height:64px}
+  .wb-profile {padding-block:11px}
+  .wb-main {padding-top:18px}
+  .wb-title {margin-bottom:16px}
+  .rf-stats {margin:14px 0}
+  .run-line {min-height:58px}
+}
+@media(max-width:980px) {
+  .wb-side {display:none}
+  .mobile-open .wb-side {display:flex;width:222px}
+  .wb-body {margin:0}
+  .wide-menu {display:none}
+  .small-menu {display:flex;margin-left:-6px}
+  .wb-crumb {display:none}
+  .wb-title h1 {font-size:22px}
+  .wb-shell {--pad:16px}
+}
+@media(max-width:795px) {
+  .dash-top,.wb-setup {grid-template-columns:minmax(0,1fr)}
+  .inbox-short {max-height:270px}
+  .inbox button {min-height:72px}
+  .run-grid {grid-template-columns:minmax(0,1fr) 72px 88px 70px 15px}
+  .run-grid>span:nth-child(3),.run-grid>span:nth-child(4) {display:none}
+  .wb-search {width:auto; border:none;background:none;padding:0}
+  .wb-search span,.wb-search kbd {display:none}
+  .wb-form,.wb-plot,.wb-plan {padding:16px}
+  .rf-stats>div+div {padding-left:15px}
+}
+@media(max-width:570px) {
+  .wb-shell {--pad:13px}
+  .wb-main {padding-top:18px}
+  .wb-title {gap:12px;margin-bottom:16px}
+  .wb-title h1 {font-size:20px}
+  .wb-title .wb-inline {gap:6px}
+  .wb-title .wb-inline .demo-mark {font-size:0;gap:0;padding-inline:4px}
+  .wb-title .wb-inline .wb-inline {display:none}
+  .wb-btn {padding-inline:10px;height:34px;font-size:12px;gap:4px}
+  .wb-bar {height:54px;font-size:13px}
+  .wb-tools {gap:10px}
+  .wb-env {font-size:12px}
+  .wb-tools>.wb-env {padding-left:9px}
+  .wb-setup .wb-card,.wb-plot,.wb-plan {padding:15px}
+  .spectrum {padding:12px}
+  .chart-title {gap:5px}
+  .chart-title .wb-inline {gap:1px}
+  .chart-title select {font-size:11px;max-width:140px}
+  .rf-stats {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 0;margin:12px 0}
+  .rf-stats>div:nth-child(3) {padding-left:0}
+  .rf-stats>div:nth-child(3):before {display:none}
+  .rf-stats strong {font-size:19px;margin-top:1px}
+  .inbox {padding:15px 14px 4px}
+  .inbox button {min-height:67px}
+  .inbox button small {margin-top:3px}
+  .table-title {padding:14px}
+  .run-grid {grid-template-columns:minmax(0,1fr) 46px 66px;gap:8px;padding-inline:12px}
+  .run-name {font-size:12px}
+  .run-grid>span:nth-child(2),.run-grid>svg,.run-progress i {display:none}
+  .run-progress {justify-content:flex-end}
+  .run-head span:nth-child(5) {text-align:right}
+  .run-head span:nth-child(6) {text-align:center}
+  .run-badge {padding-inline:7px;font-size:11px;justify-self:end}
+  .wb-tabs button {padding:4px 7px;font-size:11px}
+  .wb-title .wb-inline .wb-btn svg {display:none}
+  .detail-body {padding:16px}
+  .wb-form p,.wb-plot small {font-size:12px}
+  .run-detail footer {padding:12px;gap:6px}
+  .wb-main .grid.grid-cols-2 .text-xl {font-size:15px}
+  .wb-main .grid.grid-cols-2 .font-mono {overflow-wrap:anywhere}
+  .wb-main .grid.grid-cols-2>div {min-width:0}
+}
+@media(prefers-reduced-motion:reduce) {
+  .wb-shell * {animation:none!important;transition:none!important}
+}
