@@ -1,0 +1,44 @@
+/* Self-hosted WOFF2, including in the single-file build. Licenses in public/fonts. */
+@font-face {
+  font-family:"Plus Jakarta Sans";
+  src:url("/fonts/plus-jakarta-sans.woff2") format("woff2");
+  font-weight:200 800;
+  font-display:swap;
+}
+@font-face {
+  font-family:"Geist Mono";
+  src:url("/fonts/geist-mono.woff2") format("woff2");
+  font-weight:100 900;
+  font-display:swap;
+}
+@font-face {
+  font-family:"Frontier UI SC";
+  src:url("/fonts/noto-sc-ui.woff2") format("woff2");
+  font-weight:100 900;
+  font-display:swap;
+}
+@font-face {
+  font-family:"Frontier 975";
+  src:url("/fonts/975-yuan-400.woff2") format("woff2");
+  font-weight:400;
+  font-display:swap;
+}
+@font-face {
+  font-family:"Frontier 975";
+  src:url("/fonts/975-yuan-700.woff2") format("woff2");
+  font-weight:700;
+  font-display:swap;
+}
+
+:root {
+  /* System fonts cover free-form text outside the bundled Chinese subset. */
+  --cn:"Frontier UI SC","PingFang SC","Noto Sans SC","Microsoft YaHei UI","Noto Sans CJK SC",sans-serif;
+  --font-ui:"Plus Jakarta Sans",var(--cn);
+  --font-display:"Plus Jakarta Sans","Frontier 975",var(--cn);
+  --font-mono:"Geist Mono",ui-monospace,Consolas,var(--cn);
+}
+
+code,pre,samp,input[type=number],.recharts-cartesian-axis-tick-value {
+  font-family:var(--font-mono);
+  font-variant-numeric:tabular-nums;
+}

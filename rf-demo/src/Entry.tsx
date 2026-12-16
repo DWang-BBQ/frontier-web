@@ -1,120 +1,125 @@
 import { useState } from 'react'
-import { ArrowRight, ArrowUpRight, ChevronRight, GitFork, LayoutTemplate, List, MessageCircle, Sparkles, Workflow } from 'lucide-react'
-import { FlowIcon } from './Launch'
-import { RunBadge } from './Dashboard'
-import { plans, toolGroups, workflows, type Run, type Tool } from './runs'
+import { ArrowRight, ArrowUpRight, ChevronDown, FileText, GitFork, LayoutTemplate, List, Sparkles } from 'lucide-react'
+import { descriptions, icons } from './catalog'
+import { Composer } from './Composer'
 import { suggest, type Draft } from './planning'
-import { descriptions } from './catalog'
+import { plans, toolGroups, workflows, type Tool } from './runs'
 
-function Emblem({ chat=false }:{chat?:boolean}) {
-  return <svg className="entry-emblem" viewBox="0 0 240 220" aria-hidden="true">
-    {chat ? <>
-      <defs>
-        <linearGradient id="loop" x1="0" x2="1" y1="0" y2="1">
-          <stop stopColor="#bc7bfb"/><stop offset=".48" stopColor="#6558ef"/><stop offset="1" stopColor="#4ebdec"/>
-        </linearGradient>
-      </defs>
-      <g fill="none" stroke="url(#loop)" strokeWidth="1.3">
-        {Array.from({length:32},(_,i)=><ellipse key={i} cx="120" cy="110" rx="84" ry="44" opacity=".58" transform={'rotate('+i*5.625+' 120 110)'}/>)}
-      </g>
-      <path fill="url(#loop)" d="M120 79Q123 107 150 110Q123 113 120 141Q117 113 90 110Q117 107 120 79"/>
-    </> : <>
-      <defs>
-        <linearGradient id="chip" x1="0" y1="0" x2="1" y2="1">
-          <stop stopColor="#4cd3cb"/><stop offset="1" stopColor="#4c77fa"/>
-        </linearGradient>
-      </defs>
-      {[2,1,0].map(i=><g key={i} transform={`matrix(.85 .46 -.85 .46 120 ${76+i*34})`}>
-        <rect x="-54" y="-54" width="108" height="108" rx="15" fill="url(#chip)" opacity={.74-i*.17} stroke="#337de1" strokeWidth="2"/>
-        <rect x="-46" y="-46" width="92" height="92" rx="10" stroke="white" fill="none" opacity=".65"/>
-        {i===0 && <g fill="white"><path d="M-25 0H25M0 -25V25" stroke="white" strokeWidth="2"/>
-          <circle r="10"/>{[0,90,180,270].map(r=><circle key={r} transform={'rotate('+r+')'} cy="-28" r="5"/>)}</g>}
-      </g>)}
-    </>}
+const examples = ['对比 63 和 95 抽头 FIR', '对 ISS-048 分别做 Review 和 DT', '分析 LMBA 双路幅相']
+
+function FlowMark() {
+  return <svg className="workflow-mark" viewBox="0 0 224 84" fill="none" aria-hidden="true">
+    <path d="M8 42H216M112 0V84" stroke="#c9c9c3" strokeDasharray="2 5"/>
+    <path d="M8 42H52C84 42 78 12 110 12H164C191 12 186 42 216 42M52 42C84 42 78 72 110 72H164C191 72 186 42 216 42" stroke="currentColor"/>
+    <path d="M52 42H216" stroke="var(--ember)" strokeWidth="1.7"/>
+    <g fill="var(--folio)" stroke="currentColor" strokeWidth="1.4">
+      <circle cx="8" cy="42" r="4"/><circle cx="112" cy="12" r="4"/><circle cx="112" cy="72" r="4"/>
+    </g>
+    <circle cx="52" cy="42" r="3" fill="currentColor"/>
+    <rect x="107" y="37" width="10" height="10" fill="var(--ember)"/>
+    <circle cx="216" cy="42" r="4.5" fill="currentColor"/>
   </svg>
 }
 
-export function Home({ runs, open, visit }:{runs:Run[]; open:(id:string)=>void; visit:(k:'chat'|'workflow'|'runs')=>void}) {
-  return <div className="entry">
-    <div className="entry-title"><p>欢迎回来，林工</p><h1>让想法，<em>变成算法。</em></h1></div>
-    <div className="entry-doors">
-      <button onClick={()=>visit('chat')}>
-        <span><MessageCircle size={16}/>Chat</span><strong>智能对话</strong>
-        <p>就从想法出发。</p><b>开始对话 <ArrowRight size={15}/></b><Emblem chat/>
-      </button>
-      <button onClick={()=>visit('workflow')}>
-        <span><Workflow size={16}/>Workflow</span><strong>工作流</strong>
-        <p>每一段信号，都值得探索。</p><b>进入工作流 <ArrowRight size={15}/></b><Emblem/>
-      </button>
-    </div>
-    <div className="entry-recent">
-      <div className="wb-row"><h2>近期运行</h2><button className="wb-link" onClick={()=>visit('runs')}>运行中心<ChevronRight size={15}/></button></div>
-      {runs.slice(0,3).map(r=><button key={r.id} onClick={()=>open(r.id)}>
-        <FlowIcon kind={r.kind}/><span>{r.title}</span><RunBadge run={r}/><ArrowUpRight size={15}/>
-      </button>)}
-    </div>
-  </div>
+interface PlanProps {
+  draft: Draft
+  open: () => void
+  onTemplate?: (kind:Tool) => void
 }
 
-const examples = ['查看 DPD 的代码架构','对 ISS-048 分别做 Review 和 DT','查看射频 UT 日志','分析 LMBA 双路幅相','对比 63 和 95 抽头 FIR']
-
-function Plan({draft,open}:{draft:Draft;open:()=>void}) {
+export function Plan({ draft, open, onTemplate }:PlanProps) {
   const { kind, taps } = draft
   const [map, setMap] = useState(false)
   const [step, setStep] = useState(0)
   const steps = plans[kind]
+  const current = steps[step] ?? steps[0]
   const label = workflows[kind] + (taps === undefined ? '' : ' · ' + taps + ' 抽头')
-  return <section className="wb-card draft">
-    <div className="wb-row">
-      <h2 className="wb-inline"><FlowIcon kind={kind}/>{label}</h2>
-      <div className="wb-tabs">
-        <button aria-pressed={!map} onClick={()=>setMap(false)}><List size={14}/>步骤</button>
-        <button aria-pressed={map} onClick={()=>setMap(true)}><GitFork size={14}/>画布预览</button>
+  const Icon = icons[kind]
+  return <section className="draft" aria-label={label+'执行计划'}>
+    <header className="draft-head">
+      <div>
+        {onTemplate ? <label className="draft-title draft-picker">
+          <Icon/><span>{label}</span><ChevronDown size={17}/>
+          <select aria-label="工作流模板" value={kind} onChange={e=>{onTemplate(e.target.value as Tool);setStep(0)}}>
+            {toolGroups.map(([group,keys]) => <optgroup key={group} label={group}>
+              {keys.map(k => <option key={k} value={k}>{workflows[k]}</option>)}
+            </optgroup>)}
+          </select>
+        </label> : <h2 className="draft-title"><Icon/>{label}</h2>}
+        <p>{descriptions[kind]}</p>
       </div>
-    </div>
-    <div className={map?'draft-map':'draft-list'}>
-      {steps.map((s,i)=><button key={s.name} aria-pressed={step===i} onClick={()=>setStep(i)}>
-        <b>{String(i+1).padStart(2,'0')}</b><span>{s.name}</span><small>{s.agent}</small>{s.approval && <em>需确认</em>}
-      </button>)}
-    </div>
-    <div className="wb-row draft-footer">
-      <span>产出 · {steps[step].output}</span>
-      <button className="wb-btn primary" onClick={open}>打开{workflows[kind]}<ArrowRight size={14}/></button>
-    </div>
+      <div className="draft-toggle" role="group" aria-label="计划视图">
+        <button type="button" aria-pressed={!map} onClick={()=>setMap(false)}><List/>步骤</button>
+        <button type="button" aria-pressed={map} onClick={()=>setMap(true)}><GitFork/>画布预览</button>
+      </div>
+    </header>
+    <ol className={map?'draft-map':'draft-list'} aria-label={map?'只读画布':'执行步骤'}>
+      {steps.map((s,i) => <li key={s.name}>
+        <button type="button" aria-pressed={current===s} onClick={()=>setStep(i)}>
+          <b>{String(i+1).padStart(2,'0')}</b>
+          <span>{s.name}</span>
+          <small>{s.agent}</small>
+          {s.approval && <em>需确认</em>}
+        </button>
+        {map && i>0 && <ArrowRight aria-hidden="true"/>}
+      </li>)}
+    </ol>
+    <footer className="draft-footer">
+      <div aria-live="polite"><FileText size={16}/>产出 <strong>{current.output}</strong>
+        {current.approval && <span>{current.approval}</span>}
+      </div>
+      <button type="button" onClick={open} aria-label={'打开'+workflows[kind]}>打开 {workflows[kind]}<ArrowRight size={16}/></button>
+    </footer>
   </section>
 }
 
-export function Planner({chat,taskIds,open}:{chat:boolean;taskIds:string[];open:(draft:Draft,id:string)=>void}) {
-  const [agent, setAgent] = useState(chat)
-  const [kind, select] = useState<Tool>('fir')
-  const [query, setQuery] = useState(chat?'':examples[1])
-  const [submitted, submit] = useState('')
-  const drafts = agent ? suggest(submitted) : [{kind}]
-  const ticket = agent ? submitted.toUpperCase().match(/(?:REQ|ISS)-[0-9]+/)?.[0] ?? '' : ''
+interface PlannerProps {
+  taskIds:string[]
+  open:(draft:Draft,id:string)=>void
+  intent?:string
+}
+
+export function Planner({ taskIds, open, intent }:PlannerProps) {
+  const [agent, setAgent] = useState(!!intent?.trim())
+  const [template, select] = useState<Tool>('fir')
+  const [query, setQuery] = useState(intent ?? '')
+  const [submitted, submit] = useState(intent?.trim() ?? '')
+  const drafts = submitted ? suggest(submitted) : []
+  const ticket = submitted.toUpperCase().match(/(?:REQ|ISS)-[0-9]+/)?.[0] ?? ''
   const missing = ticket && !taskIds.includes(ticket)
-  return <div className="entry planning">
-    <div className="entry-title"><p>{chat?'Chat':'Workflow'}</p><h1>{chat?<>就从想法<em>出发。</em></>:<>每一段信号，<em>都值得探索。</em></>}</h1></div>
-    <div className="wb-card plan-source">
-      {!chat && <div className="plan-tabs">
-        <button aria-pressed={!agent} onClick={()=>setAgent(false)}><LayoutTemplate size={16}/>从模板开始</button>
-        <button aria-pressed={agent} onClick={()=>setAgent(true)}><Sparkles size={16}/>让 Agent 规划</button>
-      </div>}
-      {agent ? <form onSubmit={e=>{e.preventDefault();submit(query.trim())}}>
-        <textarea rows={2} aria-label="描述目标" placeholder="想验证什么？试试分析一段射频 UT 日志…" value={query}
-          onChange={e=>{setQuery(e.target.value);submit('')}}/>
-        <div className="wb-row"><small>本地规则演示 · 确认后再启动模拟任务</small>
-          <button type="submit" className="wb-btn primary" disabled={!query.trim()}>{chat?'发送':'生成计划'}<ArrowRight size={15}/></button>
-        </div>
-        <div className="plan-examples">{examples.map(q=><button key={q} type="button" onClick={()=>{setQuery(q);submit(q)}}>{q}</button>)}</div>
-      </form> : <div className="plan-select">
-        <select aria-label="工作流模板" value={kind} onChange={e=>select(e.target.value as Tool)}>
-          {toolGroups.map(([group,keys])=><optgroup key={group} label={group}>{keys.map(k=><option key={k} value={k}>{workflows[k]}</option>)}</optgroup>)}
-        </select><p>{descriptions[kind]}</p>
-      </div>}
+
+  function preview(text:string) {
+    setQuery(text)
+    submit(text.trim())
+  }
+
+  return <div className="planning">
+    <header className="workflow-lead">
+      <div>
+        <p>Workflow</p>
+        <h1>每一段信号，<strong>都值得探索<span>。</span></strong></h1>
+      </div>
+      <FlowMark/>
+    </header>
+    <div className="plan-tabs" role="group" aria-label="创建方式">
+      <button type="button" aria-pressed={!agent} onClick={()=>setAgent(false)}><LayoutTemplate/>从模板开始</button>
+      <button type="button" aria-pressed={agent} onClick={()=>setAgent(true)}><Sparkles/>让 Agent 规划</button>
     </div>
-    {agent && submitted && <p role="status" className="plan-reply">{missing ? '未找到工单 '+ticket+'，请检查编号。' :
-      !drafts.length ? '暂未匹配到流程，请试试上面的示例。' :
-      (ticket ? ticket+' · ' : '')+'建议使用 '+drafts.map(d=>workflows[d.kind]+(d.taps?'（'+d.taps+' 抽头）':'')).join('、')+'。'+(drafts.length>1?'可分别打开并配置。':'')}</p>}
-    {!missing && drafts.map(d=><Plan key={d.kind+d.taps} draft={d} open={()=>open(d,ticket)}/>)}
+    {!agent ? <Plan draft={{kind:template}} open={()=>open({kind:template},'')} onTemplate={select}/> : <>
+      <div className="plan-source">
+        <Composer mode="workflow" value={query} onChange={value=>{setQuery(value);submit('')}}
+          onSubmit={preview} autoFocus={!submitted} placeholder="描述你的目标，或输入 / 选择工具"/>
+        <p>本地模拟 · 确认后再启动任务</p>
+      </div>
+      {submitted && <p role="status" className="plan-reply">{missing ? '未找到工单 '+ticket+'，请检查编号。' :
+        drafts.length ? (ticket ? ticket+' · ' : '')+'已生成 '+drafts.length+' 份执行计划' :
+        '暂未匹配到工具。输入 / 选择工具，或试试下面的示例。'}</p>}
+      {!missing && drafts.map(d => <Plan key={d.kind+'-'+d.taps} draft={d} open={()=>open(d,ticket)}/>)}
+      {(!drafts.length || missing) && <div className="plan-examples">
+        {examples.map(text=><button type="button" key={text} onClick={()=>preview(text)}>
+          {text}<ArrowUpRight size={15}/>
+        </button>)}
+      </div>}
+    </>}
   </div>
 }

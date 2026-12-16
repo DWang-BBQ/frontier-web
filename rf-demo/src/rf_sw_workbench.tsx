@@ -31,7 +31,7 @@ import {
 } from 'recharts';
 
 import {
-  STATUS_META, ALL_STATUSES, type TaskStatus, type TaskType, type WaveformPoint,
+  PROFILE_NAME, STATUS_META, ALL_STATUSES, type TaskStatus, type TaskType, type WaveformPoint,
   type ChartType, type SeriesKey, type WorkflowStage,
   type SkillItem, type WorkbenchTask, type TimelineEntry, type PaDataset, type DocItem, type ToastState
 } from './data';
@@ -362,7 +362,7 @@ export function TaskDetailDrawer({
     if (!commentText.trim()) return;
     onAppendTimeline({
       time: '刚刚',
-      author: '当前用户',
+      author: PROFILE_NAME,
       tag: '进展记录',
       content: commentText.trim()
     });
@@ -884,11 +884,11 @@ export function PaAnalyzerModule({
               <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
               <XAxis
                 dataKey="x" type="number" domain={["dataMin","dataMax"]} tickCount={7} minTickGap={18} tickLine={false}
-                tick={{ fontSize: 11, fill: '#64748b', fontFamily: 'monospace' }}
+                tick={{ fontSize: 11, fill: '#64748b' }}
                 stroke="#cbd5e1"
               />
               <YAxis
-                tick={{ fontSize: 11, fill: '#64748b', fontFamily: 'monospace' }}
+                tick={{ fontSize: 11, fill: '#64748b' }}
                 stroke="#cbd5e1"
                 domain={['auto', 'auto']}
               />
@@ -898,7 +898,7 @@ export function PaAnalyzerModule({
                   borderColor: '#e2e8f0',
                   borderRadius: '8px',
                   fontSize: '12px',
-                  fontFamily: 'monospace'
+                  fontFamily: 'var(--font-mono)'
                 }}
               />
               {visibleSeries.before && (
@@ -1351,7 +1351,6 @@ export function NewTaskModal({ nextIds, stages, paDatasets, onClose, onCreate }:
   const [title, setTitle] = useState('');
   const [domain, setDomain] = useState('射频算法');
   const [stageId, setStageId] = useState(stages[0].id);
-  const assignee = '林工';
   const [linkedPaId, setLinkedPaId] = useState('');
   const [spec, setSpec] = useState('');
 
@@ -1366,7 +1365,7 @@ export function NewTaskModal({ nextIds, stages, paDatasets, onClose, onCreate }:
       status: '待分诊',
       domain,
       stageId,
-      assignee: assignee || '未指派',
+      assignee: PROFILE_NAME,
       updatedAt: '刚刚',
       repoPath: domain === '射频算法' ? '/workspace/dpd_sim' : '/workspace/rf_dpd_core',
       sshHost: 'dev@rf-lab-01',
@@ -1375,7 +1374,7 @@ export function NewTaskModal({ nextIds, stages, paDatasets, onClose, onCreate }:
       targetMetrics: [{ label: '目标状态', target: '验收达标' }],
       reviewSnippet: null,
       timeline: [
-        { time: '刚刚', author: assignee || '当前用户', tag: '新建', content: '创建任务并进入待分诊队列。' }
+        { time: '刚刚', author: PROFILE_NAME, tag: '新建', content: '创建任务并进入待分诊队列。' }
       ]
     });
   };

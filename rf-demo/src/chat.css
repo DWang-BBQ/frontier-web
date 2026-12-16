@@ -1,0 +1,84 @@
+.rf-chat {
+  --measure: min(100% - 48px, 672px);
+  position:relative;
+  display:flex;
+  flex-direction:column;
+  height:calc(100dvh - var(--topbar));
+  min-height:330px;
+}
+.rf-chat:not(.in-thread) {justify-content:center;padding-bottom:min(12dvh,112px)}
+.chat-dock,.chat-turn {width:var(--measure);margin-inline:auto}
+.chat-dock h1 {
+  position:relative;
+  width:fit-content;
+  font:400 clamp(25px,2vw,29px)/1.4 var(--font-display);
+  letter-spacing:-.012em;
+  color:#242423;
+  margin:0 auto 23px;
+}
+.chat-dock h1 span {font-weight:570;letter-spacing:-.03em}
+.rf-chat .chat-dock h1 svg {
+  position:absolute;width:.88em;height:.88em;right:-.82em;top:-.33em;
+  color:var(--ember);stroke-width:3.15;transform-origin:5% 95%;
+}
+.chat-dock:has(.rf-pop[data-side="below"]) .chat-starters {visibility:hidden}
+.chat-starters,.chat-actions,.chat-starters button,.chat-actions :is(button,label),.chat-question,.chat-reply h2,.chat-links,.chat-reply button {
+  display:flex;align-items:center
+}
+.chat-starters {gap:6px;justify-content:center;flex-wrap:wrap;margin-top:18px}
+.chat-starters button,.chat-actions :is(button,label) {
+  padding:8px 12px;gap:8px;color:#62625f;border-radius:24px;font-size:14px;font-weight:415;
+}
+.rf-chat svg {stroke-width:1.65;flex-shrink:0}
+.chat-starters button:hover,.chat-actions :is(button,label):hover,.chat-question button:hover {background:#efeee9;color:var(--ink)}
+.chat-starters button:hover svg {color:var(--ember)}
+.rf-chat>footer {color:#73736e;font-size:12px;text-align:center;padding:16px 0 21px}
+.rf-chat:not(.in-thread)>footer {position:absolute;bottom:0;width:100%}
+.chat-actions {justify-content:flex-end;gap:3px;padding:12px var(--pad);flex-shrink:0}
+.rf-chat:not(.in-thread) .chat-actions {position:absolute;top:0;right:0}
+.chat-actions label {position:relative}
+.chat-actions label:focus-within {outline:2px solid var(--ember)}
+.chat-actions select {position:absolute;inset:0;width:100%;height:100%;opacity:0}
+.chat-log {flex:1;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#dfdfd9 transparent;overscroll-behavior:contain}
+.chat-turn {padding:18px 0 26px;font-size:16px;line-height:1.75;overflow-wrap:anywhere}
+.chat-question {justify-content:flex-end;gap:8px}
+.chat-question button {padding:8px;color:#84847f;border-radius:50%}
+.chat-question p {padding:12px 19px;background:#eeede8;max-width:85%;border-radius:23px;white-space:pre-wrap}
+.chat-reply {margin-top:28px}
+.chat-reply h2 {display:inline-flex;gap:7px;font:690 17px/1 var(--font-ui);letter-spacing:-.035em;vertical-align:middle}
+.chat-reply h2 img {width:24px;margin-left:-2px}
+.chat-reply h2 small {font-size:10px;color:var(--ember);margin:-6px 0 0 -4px;letter-spacing:0}
+.chat-reply .chat-ticket {display:inline-flex;vertical-align:middle;color:#63635d;font:13px var(--font-mono);gap:5px;margin-left:18px}
+.chat-reply>p {margin:10px 0 16px}
+.chat-links {flex-wrap:wrap;gap:10px}
+.chat-links button {font-size:14px;font-weight:450;background:#fff;gap:9px;padding:10px 14px;border:1px solid var(--rule);border-radius:12px;max-width:100%}
+.chat-links button:hover {border-color:#95958d}
+.chat-links button svg:last-child {margin-left:6px;color:#71716b}
+.chat-handoff {gap:6px;color:#65665f;font-size:13px;margin-top:16px;padding:4px 0}
+.chat-reply .chat-ticket:hover,.chat-handoff:hover,.chat-links button:hover svg:last-child {color:#b5380a}
+.in-thread .chat-dock {padding-top:14px}
+@media(max-width:680px) {
+  .rf-chat {--measure:calc(100% - 28px)}
+  .chat-starters {gap:2px;margin-top:16px}
+  .chat-starters button {font-size:12px;padding:8px 6px;gap:5px}
+  .chat-starters button svg {width:14px}
+  .chat-actions {padding:8px 12px}
+  .chat-actions :is(button,label) {font-size:12px;padding:10px}
+  .chat-turn {font-size:15px}
+  .chat-dock h1 {margin-bottom:24px}
+  .chat-question p {padding:10px 15px}
+  .rf-chat>footer {padding:13px 0}
+}
+@media(max-width:370px) {.chat-starters button svg {display:none}}
+@media(prefers-reduced-motion:no-preference) {
+  .chat-starters button svg {transition:transform .25s ease,color .18s}
+  .chat-starters button:hover svg {transform:translateY(-1px) rotate(-6deg)}
+  .chat-dock h1 svg {animation:rf-hi .46s cubic-bezier(.18,.7,.36,1) both}
+  .chat-dock:focus-within h1 svg {animation-name:rf-hey}
+  @keyframes rf-hi {
+    0% {transform:scale(.25) rotate(-10deg);opacity:0}
+    63% {transform:scale(1.12) rotate(4deg)}
+    100% {transform:none;opacity:1}
+  }
+  @keyframes rf-hey {45% {transform:scale(1.16) rotate(8deg)}}
+}

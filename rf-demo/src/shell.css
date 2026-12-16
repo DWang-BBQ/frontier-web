@@ -1,0 +1,53 @@
+/* Shared frame. The signal cover, conversation and planner use the same paper tone. */
+.wb-shell {
+  --folio:#fbfaf7;
+  --ember:#fb501b;
+  --rule:#deded8;
+  --topbar:63px;
+}
+.wb-shell:is([data-page=home],[data-page=chat],[data-page=workflow]) {
+  --ink:#171817;
+  color:var(--ink);
+  background:var(--folio);
+}
+.wb-shell:is([data-page=home],[data-page=chat],[data-page=workflow]) :focus-visible {outline-color:#f3794a}
+.wb-shell:is([data-page=home],[data-page=chat]) .wb-main {padding:0;max-width:none}
+.wb-shell .wb-side,.wb-shell .wb-bar {--ink:#171817;color:var(--ink);border-color:var(--rule)}
+.wb-shell .wb-side {background:#f6f5f1}
+.wb-shell .wb-logo {gap:4px;padding-inline:24px}
+.wb-shell .wb-logo img {width:30px;height:30px;margin-left:-3px;margin-right:4px}
+.wb-shell .wb-logo strong {font-size:21px;letter-spacing:-.045em;font-weight:735}
+.wb-shell .wb-logo span {color:var(--ember);margin:0 0 6px;font:730 10px var(--font-ui);padding:0;background:none}
+.wb-shell .wb-side nav button {color:#41433f;font-size:14px;font-weight:415;border-radius:6px}
+.wb-shell .wb-side nav button>svg {color:#656664;stroke-width:1.65}
+.wb-shell .wb-side nav button:hover {background:#ecebe6;color:black}
+.wb-shell .wb-side nav button[aria-current] {color:#161715;background:#eae9e4;font-weight:560}
+.wb-shell .wb-side nav button[aria-current]>svg {color:#df450e;stroke-width:2}
+.wb-shell .wb-side nav small {font-size:12px;font-weight:430;color:#777770;letter-spacing:.015em}
+.wb-shell .wb-side nav b {color:#5a5b56;background:#eae9e4}
+.wb-shell .wb-profile {border-color:var(--rule);font-weight:530}
+.wb-shell .wb-profile b {color:var(--folio);background:#272825}
+.wb-shell .wb-profile small {color:#70716b}
+.wb-shell .wb-bar {color:#565854;background:var(--folio);height:var(--topbar)}
+.wb-shell .wb-crumb {color:#777973;border:none;padding:0;margin:0}
+.wb-shell .wb-crumb svg:first-child {display:none}
+.wb-shell .wb-crumb svg:last-child {color:#b7b8b2}
+.wb-shell .wb-bar :is(.wb-icon,.wb-env) {color:#444642;border-color:var(--rule)}
+.wb-shell .wb-bar .wb-icon:hover {background:#eeede9}
+.wb-shell .wb-search {border:none;background:transparent;color:#73756f;width:auto;gap:9px}
+.wb-shell .wb-search kbd {border:1px solid var(--rule);background:transparent;color:#5c5d59}
+.wb-shell .bell-mark {background:var(--ember)}
+@media(min-width:981px) {
+  .wb-shell:not(.is-collapsed) {--rail:clamp(188px,14.7vw,236px)}
+  .wb-shell.is-collapsed .wb-logo {padding:0}
+  .wb-shell.is-collapsed .wb-side nav button {justify-content:center}
+  .wb-shell .wb-side nav button {height:clamp(28px,calc(4.55dvh - 8px),41px)}
+  .wb-shell .wb-side nav>div+div {margin-top:clamp(6px,calc(5dvh - 32px),18px)}
+}
+@media(max-width:980px){
+  .wb-shell .wb-logo {padding-inline:12px}
+}
+@media(max-width:570px) {
+  .wb-shell {--topbar:54px}
+  .wb-shell .wb-search {padding:0}
+}

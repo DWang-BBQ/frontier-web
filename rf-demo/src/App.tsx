@@ -1,11 +1,15 @@
 import { Activity, useEffect, useRef, useState } from 'react'
 import { Bell, BookOpen, Boxes, Check, ChevronRight, ClipboardList, FlaskConical, FolderGit2, GitBranch, House, LayoutDashboard, Menu, MessageCircle, PanelLeft, Plus, Search, SquarePlus, SquareTerminal, Workflow, X } from 'lucide-react'
-import { DOCS_LIST, INITIAL_PA_DATASETS, INITIAL_SKILLS, INITIAL_TASKS, WORKFLOW_STAGES, type PaDataset, type SkillItem, type WorkbenchTask } from './data'
+import { PROFILE_NAME, restoreTaskProfile, DOCS_LIST, INITIAL_PA_DATASETS, INITIAL_SKILLS, INITIAL_TASKS, WORKFLOW_STAGES, type PaDataset, type SkillItem, type WorkbenchTask } from './data'
 import { DocsModule, NewSkillModal, NewTaskModal, PaAnalyzerModule, SkillContractDrawer, SkillsModule, TaskDetailDrawer, WorkflowModule } from './rf_sw_workbench'
 import { advance, createRun, decide, seedRuns, toolGroups, tools, workflows, type Env, type Flow, type Launch, type Run } from './runs'
 import { icons } from './catalog'
 import { AnalysisPage } from './AnalysisPages'
-import { Home, Planner } from './Entry'
+import { Cover } from './cover/Cover'
+import { Chat } from './Chat'
+import { TaskContext } from './taskContext'
+import { Planner } from './Entry'
+import type { Draft } from './planning'
 import { TasksModule } from './Items'
 import { Dashboard, Inbox, RunTable, Running, TaskCount } from './Dashboard'
 import { Environment, Picker, Setup } from './Launch'
@@ -22,14 +26,14 @@ const pages = {
 } as const
 type Page = keyof typeof pages
 const groups: (readonly [string, readonly Page[]])[] = [
-  ['工作空间', ['home','workflow','dashboard','runs','tasks']], ...toolGroups, ['资源', ['guide','docs','skills']],
+  ['工作空间', ['home','chat','workflow','dashboard','runs','tasks']], ...toolGroups, ['资源', ['guide','docs','skills']],
 ]
 const key = 'frontier.rf.prototype.v2'
 function initial() {
   let stored
   try { stored = JSON.parse(localStorage.getItem(key) || 'null') } catch { /* first run */ }
   return {
-    tasks: (stored?.tasks as WorkbenchTask[]) ?? INITIAL_TASKS,
+    tasks: (stored?.tasks as WorkbenchTask[] | undefined)?.map(restoreTaskProfile) ?? INITIAL_TASKS,
     runs: (stored?.runs as Run[] | undefined)?.map(r=>advance(r, Date.now())) ?? seedRuns(Date.now()),
     skills: (stored?.skills as SkillItem[]) ?? INITIAL_SKILLS,
     env: (stored?.env as Env) ?? 'local',
@@ -44,6 +48,7 @@ function currentPage(): Page {
 export default function App() {
   const [seed] = useState(initial)
   const [page, setPage] = useState(currentPage)
+  const [intent, setIntent] = useState({id:0, text:''})
   const [tasks, setTasks] = useState(seed.tasks)
   const [skills, setSkills] = useState(seed.skills)
   const [runs, setRuns] = useState(seed.runs)
@@ -102,6 +107,7 @@ export default function App() {
   }
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing) return
       if (e.key === 'Escape') close()
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -143,6 +149,11 @@ export default function App() {
     setPage(p); window.scrollTo(0,0)
   }
   function openTask(id:string) { close(); setTaskId(id) }
+  function openDraft(draft:Draft, id:string) { go(draft.kind,id,undefined,draft.taps) }
+  function planFromChat(text:string) {
+    setIntent(prev=>({id:prev.id+1, text}))
+    go('workflow')
+  }
   function openRun(id:string) { close(); setRunId(id) }
   function openSkill(id:string) { close(); setSkillId(id) }
   function showPa(id:string) { setPa(id); go('pa') }
@@ -173,10 +184,10 @@ export default function App() {
     const source = tasks.find(t => t.id === r.taskId)
     const item:WorkbenchTask = {
       id, type:'ISS', title:summary, status:'待分诊', stageId:source?.stageId ?? 'stage-01',
-      assignee:'林工', domain:source?.domain ?? '射频算法', updatedAt:'刚刚', repoPath:source?.repoPath ?? '/workspace/dpd_sim', sshHost:'dev@rf-lab-01',
+      assignee:PROFILE_NAME, domain:source?.domain ?? '射频算法', updatedAt:'刚刚', repoPath:source?.repoPath ?? '/workspace/dpd_sim', sshHost:'dev@rf-lab-01',
       linkedPaId:r.dataset ?? null, spec:`来自 ${r.id} ${r.taskId} · ${r.title}。${r.input}`,
       targetMetrics:source?.targetMetrics ?? [], reviewSnippet:source?.reviewSnippet ?? null,
-      timeline:[{time:'刚刚',author:'林工',tag:'问题建单',content:`已关联模拟任务 ${r.id} 和执行证据。`}],
+      timeline:[{time:'刚刚',author:PROFILE_NAME,tag:'问题建单',content:`已关联模拟任务 ${r.id} 和执行证据。`}],
     }
     setTasks(prev => [item,...prev])
     setRuns(prev => prev.map(x => x.id === r.id ? {...x,issueId:id} : x))
@@ -188,6 +199,7 @@ export default function App() {
     saveFile('需求与问题汇总.md', '# 射频研发 · 模拟工单汇总\n\n' + lines.join('\n\n'))
   }
   const found = [
+    ...(['chat','workflow'] as const).map(k => ({title:pages[k][0] + ' · ' + (k==='chat'?'Chat':'Workflow'), action:()=>go(k)})),
     ...tools.map(k => ({title:workflows[k] + (k==='graphify' ? ' · 代码架构' : ''),action:()=>go(k)})),
     ...tasks.map(t => ({title:t.id + ' · ' + t.title, action:()=>openTask(t.id)})),
     ...runs.map(r => ({title:r.id + ' · ' + r.title, action:()=>openRun(r.id)})),
@@ -195,7 +207,7 @@ export default function App() {
     ...DOCS_LIST.map(d => ({title:d.title, action:()=>showDoc(d.id)})),
   ].filter(row => row.title.toLowerCase().replaceAll(' ','').includes(query.trim().toLowerCase().replaceAll(' ','')))
 
-  return <div className={`wb-shell ${expanded ? 'mobile-open' : ''} ${collapsed ? 'is-collapsed' : ''}`}>
+  return <div data-page={page} className={`wb-shell ${expanded ? 'mobile-open' : ''} ${collapsed ? 'is-collapsed' : ''}`}>
     {expanded && <div className="wb-shade" onClick={close}/>}
     <aside className="wb-side" inert={!!(popup || taskId || runId || skillId)}>
       <button aria-label="Frontier 射频工作台" className="wb-logo" onClick={() => go('home')}><img alt="" src="/frontier.svg"/><strong>Frontier</strong><span>RF</span></button>
@@ -203,12 +215,12 @@ export default function App() {
         <small>{section}</small>
         {items.map(p => {
           const [label,Icon] = pages[p]
-          return <button key={p} title={label} aria-label={label} aria-current={page === p || (page==='chat' && p==='home') ? 'page' : undefined} onClick={() => go(p)}>
+          return <button key={p} title={label} aria-label={label} aria-current={page === p ? 'page' : undefined} onClick={() => go(p)}>
             <Icon size={18}/><span>{label}</span>{p === 'runs' && count > 0 && <b>{count}</b>}
           </button>
         })}
       </div>)}</nav>
-      <div className="wb-profile"><b>林</b><div>林工<small>射频算法工程师</small></div></div>
+      <div className="wb-profile"><b aria-hidden="true">{PROFILE_NAME[0]}</b><div>{PROFILE_NAME}<small>射频算法工程师</small></div></div>
     </aside>
     <div className="wb-body" inert={!!(popup || taskId || runId || skillId || expanded)}>
       <header className="wb-bar">
@@ -225,10 +237,15 @@ export default function App() {
       </header>
       <main className="wb-main">
         {quota && <div className="panel-note">浏览器存储空间不足，当前修改仅在本页生效。</div>}
-        {page === 'home' && <Home runs={runs} open={openRun} visit={go}/>}
-        {(['chat','workflow'] as const).map(mode=><Activity key={mode} mode={page===mode?'visible':'hidden'}>
-          <Planner chat={mode==='chat'} taskIds={tasks.map(t=>t.id)} open={(draft,id)=>go(draft.kind,id,undefined,draft.taps)}/>
-        </Activity>)}
+        {page === 'home' && <Cover runs={runs} open={openRun} visit={go}/>}
+        <TaskContext.Provider value={tasks}>
+          <Activity mode={page==='chat'?'visible':'hidden'}>
+            <Chat open={openDraft} plan={planFromChat} showTask={openTask}/>
+          </Activity>
+          <Activity mode={page==='workflow'?'visible':'hidden'}>
+            <Planner key={intent.id} intent={intent.text} taskIds={tasks.map(t=>t.id)} open={openDraft}/>
+          </Activity>
+        </TaskContext.Provider>
         {(page === 'dashboard' || page === 'runs') && <>
           <div className="wb-title">
             <div className="wb-inline"><h1>{page === 'dashboard' ? '研发工作台' : '运行中心'}</h1>

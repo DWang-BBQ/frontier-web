@@ -1,3 +1,5 @@
+export const PROFILE_NAME = 'kuro';
+
 export type TaskStatus = '待分诊' | '进行中' | '待验证' | '已闭环';
 export type TaskType = 'REQ' | 'ISS';
 export type ChartType = 'spectrum' | 'amam' | 'ampm';
@@ -89,6 +91,16 @@ export interface WorkbenchTask {
   targetMetrics: TargetMetric[];
   reviewSnippet: ReviewSnippet | null;
   timeline: TimelineEntry[];
+}
+
+// Restore only the previous demo identity. Keep colleagues, agents and free text intact.
+export function restoreTaskProfile(task: WorkbenchTask): WorkbenchTask {
+  const rename = (name: string) => name === '林工' || name === '当前用户' ? PROFILE_NAME : name;
+  return {
+    ...task,
+    assignee: rename(task.assignee),
+    timeline: task.timeline.map(entry => ({ ...entry, author: rename(entry.author) })),
+  };
 }
 
 export interface SkillRule {
@@ -341,7 +353,7 @@ export const INITIAL_TASKS: WorkbenchTask[] = [
     status: '待验证',
     domain: '射频算法',
     stageId: 'stage-05',
-    assignee: '林工',
+    assignee: PROFILE_NAME,
     updatedAt: '10 分钟前',
     repoPath: '/workspace/rf_dpd_core',
     sshHost: 'dev@rf-lab-01',
@@ -365,7 +377,7 @@ int dpd_commit_lut_bank(uint8_t next_bank) {
 }`
     },
     timeline: [
-      { time: '今天 14:20', author: '林工', tag: '单板实测', content: '已完成常温 25°C 单板实测，左邻道 -48.2 dBc，右邻道 -47.8 dBc，右侧超标 0.2 dB，波形已挂载至 PA 分析台 Case 1。' },
+      { time: '今天 14:20', author: PROFILE_NAME, tag: '单板实测', content: '已完成常温 25°C 单板实测，左邻道 -48.2 dBc，右邻道 -47.8 dBc，右侧超标 0.2 dB，波形已挂载至 PA 分析台 Case 1。' },
       { time: '昨天 18:05', author: 'ai-code-review', tag: 'Skill 回填', content: 'MR #218 静态与语义检查通过，未发现寄存器竞态或位宽溢出风险。' }
     ]
   },
@@ -444,7 +456,7 @@ case STATE_WAIT_HW_FREEZE:
     status: '待分诊',
     domain: '射频算法',
     stageId: 'stage-01',
-    assignee: '林工',
+    assignee: PROFILE_NAME,
     updatedAt: '昨天',
     repoPath: '/workspace/pa_modeling',
     sshHost: 'dev@rf-lab-01',
@@ -456,7 +468,7 @@ case STATE_WAIT_HW_FREEZE:
     ],
     reviewSnippet: null,
     timeline: [
-      { time: '昨天 09:15', author: '林工', tag: '需求创建', content: '已完成前期双载波实测数据摸底，挂载为 Case 3。' }
+      { time: '昨天 09:15', author: PROFILE_NAME, tag: '需求创建', content: '已完成前期双载波实测数据摸底，挂载为 Case 3。' }
     ]
   },
   {
@@ -621,7 +633,7 @@ export const DOCS_LIST: DocItem[] = [
     title: '广义记忆多项式（GMP）PA 行为模型公式与定点化说明',
     tag: 'DPD 算法',
     updatedAt: '2026-12-10',
-    author: '林工',
+    author: PROFILE_NAME,
     summary: '涵盖 GMP 离散时间基带公式、超前/滞后交叉项选取原则及硬件 LUT 索引优化建议。',
     sections: [
       {
@@ -706,7 +718,7 @@ int wait_hw_ready(uint32_t timeout_us) {
     title: '单板实测 PA 数据采集与上下行时延对齐 Checklist',
     tag: 'PA 分析',
     updatedAt: '2026-12-01',
-    author: '林工',
+    author: PROFILE_NAME,
     summary: '确保每次单板采集数据干净可用、避免因时延错位或采样混叠导致建模失效的标准操作单。',
     sections: [
       {

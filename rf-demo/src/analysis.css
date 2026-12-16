@@ -21,7 +21,7 @@
 .arch-grid button {position:absolute;left:var(--x);top:var(--y);transform:translate(-50%,-50%);width:21%;padding:14px 5px;
   display:grid;justify-items:center;gap:5px;border-radius:13px;background:white;border:1px solid #dbe4f2;color:#435470;box-shadow:0 3px 10px #3a5b920a}
 .arch-grid button strong {font-size:clamp(12px,1.8cqw,14px);font-weight:600}
-.arch-grid button small {font:11px/1.35 Consolas,monospace;color:#6b7b95;overflow-wrap:anywhere;max-width:100%}
+.arch-grid button small {font:11px/1.35 var(--font-mono);color:#6b7b95;overflow-wrap:anywhere;max-width:100%}
 .arch-grid button[data-related=true] {border-color:#a1b9f3;color:#315cc8;background:#f1f6ff}
 .arch-grid button:hover {box-shadow:0 4px 15px #214fc121;border-color:#729afd}
 .arch-grid button[aria-pressed=true] {background:linear-gradient(135deg,#5481f6,#315de0);color:white;border-color:#3462e6;box-shadow:0 6px 20px #1a56df38}
@@ -31,7 +31,7 @@
 .arch-key span:nth-child(2):before {background:#e9f1ff;border:1px solid #8baaf3}
 .arch-key span:last-child:before {background:#fff;border:1px solid #c6d1e6}
 .arch-info {padding:22px;color:#576983;font-size:13px;overflow-wrap:anywhere}
-.arch-info code,.arch-info>strong {display:block;margin:12px 0;font:12px/1.6 Consolas,monospace}
+.arch-info code,.arch-info>strong {display:block;margin:12px 0;font:12px/1.6 var(--font-mono)}
 .arch-info>strong {font-size:13px;color:var(--blue)}
 .arch-info p {line-height:1.8}
 .arch-info section {border-top:1px solid var(--line);margin-top:17px;padding-top:15px}
@@ -69,7 +69,7 @@
 .log-panel label input {min-width:0;max-width:100%}
 .event-list {margin:16px 0;overflow-wrap:anywhere}
 .event-list>div {display:grid;grid-template-columns:70px 56px 1fr;align-items:baseline;gap:10px;border-top:1px solid #ecf0f6;padding-block:15px;color:#43516b;font-size:13px}
-.event-list time,.event-list strong {font:12px Consolas,monospace;color:#6a7892}
+.event-list time,.event-list strong {font:12px var(--font-mono);color:#6a7892}
 .event-list strong {color:#146ac5;font-weight:600}
 .event-list strong[data-level=WARN] {color:#ad5d0a}
 .event-list strong[data-level=ERROR] {color:#cb483d}

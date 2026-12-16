@@ -1,0 +1,118 @@
+.rf-composer {
+  --disk:38px;
+  --inset:9px;
+  --muted:#777871;
+  --line:#deded9;
+  --wash:#f4f3ef;
+  --text:var(--ink,#171817);
+  --hot:var(--ember,#fb501b);
+  position:relative;
+  display:flex;
+  align-items:flex-end;
+  gap:8px;
+  width:100%;
+  min-width:0;
+  border:1px solid var(--line);
+  border-radius:calc(var(--inset) + var(--disk)/2 + 1px);
+  padding:var(--inset);
+  background:#fff;
+  color:var(--text);
+  text-align:left;
+  box-shadow:0 1px 3px #21201506,0 6px 22px #21201507;
+  transition:border-color .18s, box-shadow .18s;
+}
+.rf-composer:focus-within {
+  border-color:#c7c7c1;
+  box-shadow:0 2px 5px #21201506,0 9px 26px #2120150c;
+}
+.rf-composer>textarea {
+  display:block;
+  resize:none;
+  flex:1 1 auto;
+  align-self:center;
+  min-width:0;
+  min-height:var(--disk);
+  max-height:min(9rem,23dvh);
+  padding:calc((var(--disk) - 24px)/2) 5px;
+  margin:0;
+  color:var(--text);
+  caret-color:var(--hot);
+  border:0;
+  outline:none;
+  background:transparent;
+  font:400 16px/24px var(--font-ui);
+  letter-spacing:0;
+  scrollbar-width:thin;
+  scroll-padding:8px;
+}
+.rf-composer>textarea::placeholder {color:#83837f}
+.rf-composer>textarea:focus-visible {outline:none}
+.rf-composer>.rf-disk {
+  display:grid;
+  place-items:center;
+  flex:0 0 var(--disk);
+  height:var(--disk);
+  border-radius:50%;
+  color:#484944;
+  background:var(--wash);
+  border:1px solid #e7e6e1;
+  transition:background .16s,transform .16s,color .16s;
+}
+.rf-composer>.rf-disk:hover,.rf-composer>.rf-disk[aria-expanded=true] {background:#eae9e4;color:var(--text)}
+.rf-composer>.rf-disk:active {transform:scale(.95)}
+.rf-composer>.rf-send {background:var(--text);border-color:var(--text);color:white}
+.rf-composer>.rf-send:hover {background:#383934;color:white}
+.rf-composer .rf-pop {
+  position:absolute;
+  left:0;
+  top:calc(100% + 9px);
+  width:min(350px,100%);
+  max-height:min(310px,42dvh);
+  z-index:23;
+  padding:7px;
+  border:1px solid #e3e3dd;
+  border-radius:18px;
+  box-shadow:0 8px 38px #24231c12,0 2px 6px #24231c08;
+  background:white;
+  color:var(--text);
+  text-align:left;
+  font:400 13px/1.5 var(--font-ui);
+  overflow:auto;
+  scrollbar-width:thin;
+  overscroll-behavior:contain;
+}
+.rf-pop[data-side=above] {top:auto;bottom:calc(100% + 9px)}
+.rf-pop[data-panel=mic],.rf-pop[data-panel=voice] {left:auto;right:0}
+.rf-pop-title,.rf-pop button,.rf-sample>div,.rf-sample small {display:flex;align-items:center;gap:10px}
+.rf-pop-title,.rf-sample>div {justify-content:space-between}
+.rf-pop-title {font-size:12px;color:var(--muted);padding:2px 4px 6px 10px}
+.rf-pop-title button {padding:6px;border-radius:50%}
+.rf-pop button:hover {background:#f1f1ed}
+.rf-pop>button,.rf-pop [role=option] {
+  width:100%;min-height:40px;
+  padding:8px 11px;
+  border-radius:10px;
+  text-align:left;
+}
+.rf-pop button span {text-overflow:ellipsis;white-space:nowrap;overflow:hidden;flex:1}
+.rf-pop code {font:12px var(--font-mono);color:var(--muted);flex:none}
+.rf-pop [aria-selected=true] {background:var(--wash)}
+.rf-pop [aria-selected=true] svg {color:var(--hot)}
+.rf-pop [role=status] {padding:10px;color:var(--muted)}
+.rf-sample {padding:0 9px 9px}
+.rf-sample small {font-size:12px;color:#686962}
+.rf-sample small svg {color:var(--hot)}
+.rf-sample p {font-size:15px;margin:12px 0 16px;min-height:2.8em}
+.rf-sample button {height:32px;padding:0 11px;border-radius:20px;font-size:12px;gap:6px}
+.rf-sample button:last-child {background:var(--text);color:#fff}
+.rf-sample button:last-child:hover {background:#383934}
+@media(max-width:600px){
+  .rf-composer {--disk:37px;--inset:8px;gap:5px}
+  .rf-composer>textarea {padding-inline:3px}
+  .rf-composer>textarea::placeholder {font-size:14px}
+  .rf-pop>button,.rf-pop [role=option] {min-height:44px}
+  .rf-sample button {height:38px}
+}
+@media(max-width:370px){
+  .rf-composer {--disk:34px;--inset:7px;gap:4px}
+}

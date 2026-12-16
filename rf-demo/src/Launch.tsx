@@ -47,7 +47,7 @@ export function FirPlot({ params }: {params: FirInput}) {
     <div className="chart-key"><span>浮点</span><span>定点</span><small>{impulse ? '抽头序号 · 幅值' : '频率 MHz · 幅度 dB'}</small></div>
     <div style={{height:220}}>
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={data} margin={{right:12,top:8}}>
+        <LineChart data={data} margin={{right:impulse ? 14 : 30,top:8}}>
           <CartesianGrid stroke="#e5ebf3" strokeDasharray="3 4"/>
           <XAxis type="number" dataKey={impulse ? 'index' : 'mhz'} domain={[0, 'dataMax']} tick={{fontSize:11}} tickLine={false}/>
           <YAxis domain={impulse ? ["auto", "auto"] : [-120, 5]} ticks={impulse ? undefined : [-120,-100,-80,-60,-40,-20,0]} width={46} tick={{fontSize:11}} tickLine={false}/>

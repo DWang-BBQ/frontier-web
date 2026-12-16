@@ -4,11 +4,43 @@ import { createRun, advance, decide, pendingRuns, planFor, plans, progress, seed
 import { baseFir, design, validFir } from '../src/fir.ts'
 import { compareSamples, cpSets, logEntries, modules, neighbors, relativeInput } from '../src/analysis.ts'
 import { report } from '../src/reports.ts'
-import { suggest } from '../src/planning.ts'
+import { suggest, resolveIntent } from '../src/planning.ts'
+import { PROFILE_NAME, restoreTaskProfile } from '../src/data.ts'
+
+test('saved tasks adopt the current profile without rewriting comments or teammates', () => {
+  const task = { assignee:'林工', timeline:[
+    {author:'当前用户', content:'联系林工核对数据'},
+    {author:'林工'}, {author:'陈工'}, {author:'ai-code-review'},
+  ] }
+  const updated = restoreTaskProfile(task)
+  assert.equal(updated.assignee, PROFILE_NAME)
+  assert.deepEqual(updated.timeline.map(item=>item.author), [PROFILE_NAME, PROFILE_NAME, '陈工', 'ai-code-review'])
+  assert.equal(updated.timeline[0].content, task.timeline[0].content)
+  assert.deepEqual(restoreTaskProfile(updated), updated)
+})
 
 const start = (kind, extra = {}) => createRun('RUN-T', {
   kind, env:'local', taskId:'REQ-019', input:'test', title:kind, ...extra,
 }, 0, 10)
+
+test('Chat and Workflow recognize the same commands and preserve FIR parameters', () => {
+  for (const kind of tools) {
+    const shortcut = kind === 'board' ? 'ut' : kind
+    assert.deepEqual(suggest('/' + shortcut), [{kind}])
+  }
+  assert.deepEqual(suggest('/fir 63/95 taps'), [{kind:'fir',taps:63},{kind:'fir',taps:95}])
+  assert.deepEqual(suggest('MCP dialog preview'), [])
+})
+
+test('only follow-ups inherit the last ticket, and an explicit ticket wins', () => {
+  const previous = '对 iss-048 做 Review'
+  const followup = resolveIntent('再做 DT', previous)
+  assert.deepEqual(followup, {ticket:'ISS-048',intent:'ISS-048 再做 DT'})
+  assert.deepEqual(suggest(followup.intent), [{kind:'dt'}])
+  assert.equal(resolveIntent('同一张工单查日志', followup.intent).ticket, 'ISS-048')
+  assert.equal(resolveIntent('改成 REQ-012', previous).ticket, 'REQ-012')
+  assert.deepEqual(resolveIntent('设计 FIR', previous), {ticket:'',intent:'设计 FIR'})
+})
 
 test('SDD pauses twice, including after a reload or long absence', () => {
   const first = advance(start('sdd'), 100)
