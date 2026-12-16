@@ -1,0 +1,46 @@
+/* The page renders behind the mark. No timer or data dependency gates startup. */
+#root:empty {min-height:100dvh;background:#fbfaf7}
+.brand-intro {display:none}
+@media (prefers-reduced-motion:no-preference) {
+  .brand-intro {
+    --ease-in-place:cubic-bezier(.2,.72,.28,1);
+    position:fixed;
+    inset:0;
+    z-index:100;
+    display:grid;
+    place-items:center;
+    background:var(--folio);
+    color:#171817;
+    user-select:none;
+    animation:reveal-workspace 320ms 620ms ease-in-out both;
+  }
+  .brand-lockup {
+    display:grid;
+    justify-items:center;
+    gap:7px;
+    margin-bottom:4dvh;
+    pointer-events:none;
+    animation:brand-out 165ms 540ms ease-in both;
+  }
+  .brand-lockup svg {width:clamp(66px,8vw,76px)}
+  .brand-lockup path {animation:slash-in 270ms var(--ease-in-place) backwards}
+  .brand-lockup path:nth-child(2) {animation-delay:75ms}
+  .brand-lockup path:last-child {
+    transform-box:fill-box;
+    transform-origin:left center;
+    animation:accent-in 165ms 245ms var(--ease-in-place) backwards;
+  }
+  .brand-lockup span {
+    font:710 21px/1.2 var(--font-ui);
+    letter-spacing:-.045em;
+    animation:wordmark-in 230ms 170ms var(--ease-in-place) backwards;
+  }
+}
+@keyframes slash-in {from {opacity:0;transform:translate(-1.8px,4px)}}
+@keyframes accent-in {from {opacity:0;transform:scaleX(.35)}}
+@keyframes wordmark-in {from {opacity:0;transform:translateY(3px)}}
+@keyframes brand-out {to {opacity:0}}
+@keyframes reveal-workspace {
+  from {opacity:1}
+  to {opacity:0;pointer-events:none;visibility:hidden}
+}

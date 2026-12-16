@@ -33,10 +33,11 @@ interface CoverProps {
 }
 
 export function Cover({ runs, open, visit }:CoverProps) {
-  const [figure, change] = useState(0)
-  const cycle = (by:number) => change(i=>(i+by+illustrations.length)%illustrations.length)
+  const [selection, change] = useState<number | null>(null)
+  const figure = selection ?? 0
+  const cycle = (by:number) => change((figure+by+illustrations.length)%illustrations.length)
   return <div className="signal-cover">
-    <section className="cover-art">
+    <section className="cover-art" data-cycled={selection !== null}>
       <Signal key={figure} figure={figure} mark={illustrations[figure].mark} label={illustrations[figure].label}/>
       <div className="cover-heading">
         <div className="cover-kicker"><i/>欢迎回来，{PROFILE_NAME}</div>

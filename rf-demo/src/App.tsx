@@ -5,6 +5,7 @@ import { DocsModule, NewSkillModal, NewTaskModal, PaAnalyzerModule, SkillContrac
 import { advance, createRun, decide, seedRuns, toolGroups, tools, workflows, type Env, type Flow, type Launch, type Run } from './runs'
 import { icons } from './catalog'
 import { AnalysisPage } from './AnalysisPages'
+import { BrandIntro } from './cover/BrandIntro'
 import { Cover } from './cover/Cover'
 import { Chat } from './Chat'
 import { TaskContext } from './taskContext'
@@ -208,6 +209,7 @@ export default function App() {
   ].filter(row => row.title.toLowerCase().replaceAll(' ','').includes(query.trim().toLowerCase().replaceAll(' ','')))
 
   return <div data-page={page} className={`wb-shell ${expanded ? 'mobile-open' : ''} ${collapsed ? 'is-collapsed' : ''}`}>
+    <BrandIntro/>
     {expanded && <div className="wb-shade" onClick={close}/>}
     <aside className="wb-side" inert={!!(popup || taskId || runId || skillId)}>
       <button aria-label="Frontier 射频工作台" className="wb-logo" onClick={() => go('home')}><img alt="" src="/frontier.svg"/><strong>Frontier</strong><span>RF</span></button>

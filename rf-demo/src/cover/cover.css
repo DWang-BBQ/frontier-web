@@ -15,7 +15,7 @@
 .cover-heading p {font-size:clamp(14px,1.48cqw,24px);letter-spacing:-.022em;color:#646560;margin-top:1.9cqw}
 .signal-plate {position:absolute;inset:0;z-index:-1;user-select:none}
 .signal-plate>svg,.signal-plate>canvas {position:absolute;inset:0;width:100%;height:100%}
-.signal-plate>canvas {animation:plate-in .48s ease-out}
+.cover-art[data-cycled=true] .signal-plate>canvas {animation:plate-in .48s ease-out}
 @keyframes plate-in {from{opacity:0;transform:translateX(6px)}to{opacity:1;transform:none}}
 .signal-outline {position:absolute;right:5%;top:4.5%;font:760 7.4cqw/1 var(--font-ui);letter-spacing:-.055em;
   color:var(--folio);-webkit-text-stroke:2px #bcbeb9;paint-order:stroke fill}
