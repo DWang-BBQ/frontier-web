@@ -62,7 +62,7 @@ export function FirPlot({ params }: {params: FirInput}) {
 }
 
 interface SetupProps {
-  kind: 'sdd' | 'fir' | 'board' | 'dt'
+  kind: 'fir' | 'board' | 'dt'
   tasks: WorkbenchTask[]
   initialTask: string
   env: Env
@@ -77,8 +77,8 @@ export function Setup({ kind, tasks, initialTask, env, start, runs, open, preset
   const [taskId, setTask] = useState(preset?.taskId ?? (initialTask || (kind === 'fir' ? '' : tasks[0].id)))
   const [fir, setFir] = useState(preset?.fir ?? { ...baseFir, taps:taps ?? baseFir.taps })
   const [board, setBoard] = useState(preset?.kind === 'board' ? preset.input.split(' · ')[0] : 'RF-01')
-  const labels = { board:'固件、工况与 UT 用例', dt:'测试版本与 DT 用例范围', sdd:'补充要求（可选）', fir:'' }
-  const defaults = { board:'B17 · 25 °C · ACLR / EVM', dt:'feature/dpd · DT 全量用例', sdd:'', fir:'' }
+  const labels = { board:'固件、工况与 UT 用例', dt:'测试版本与 DT 用例范围', fir:'' }
+  const defaults = { board:'B17 · 25 °C · ACLR / EVM', dt:'feature/dpd · DT 全量用例', fir:'' }
   const [details, setDetails] = useState(preset?.kind === 'board' ? preset.input.split(' · ').slice(1).join(' · ') : preset?.input ?? defaults[kind])
   const [error, setError] = useState(false)
   const task = tasks.find(t => t.id === taskId)
@@ -86,7 +86,7 @@ export function Setup({ kind, tasks, initialTask, env, start, runs, open, preset
   const isFir = kind === 'fir'
   const history = runs.filter(r => r.kind === kind && (!taskId || r.taskId === taskId)).slice(0,4)
   const busy = kind === 'board' && runs.some(r => r.kind === 'board' && ['running','waiting'].includes(r.phase) && r.input.split(' · ')[0] === board && r.env === env)
-  const ok = (isFir ? validFir(fir) : !!task && (kind === 'sdd' || details.trim())) && !busy
+  const ok = (isFir ? validFir(fir) : !!task && !!details.trim()) && !busy
   function submit() {
     if (!ok) return
     const input = isFir ? `${fir.fs} MS/s · ${fir.cutoff} MHz · ${fir.taps} taps · ${fir.window} · Q1.${fir.bits-1}` :

@@ -1,0 +1,322 @@
+"""Offline SDD bridge tests with a real temporary Git repo and mocked Codex CLI."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from bridge import runner
+from bridge.sdd import runner as sdd_runner
+from bridge.service import create_app
+
+PROJECT = "RF-Lab/PIMC"
+HEADERS = {"X-Frontier": "sdd"}
+API = "/api/sdd"
+
+FAKE_CODEX = r"""
+import json, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+prompt = sys.stdin.read()
+
+if "--output-schema" not in args:
+    print("Ask答复：基于当前产物核实，锁外调用 XhacSendIpc 避免死锁。")
+    sys.exit(0)
+
+sandbox = args[args.index("--sandbox") + 1]
+out_path = Path(args[args.index("--output-last-message") + 1])
+schema_name = Path(args[args.index("--output-schema") + 1]).name
+
+print(json.dumps({"type": "thread.started"}), flush=True)
+print(json.dumps({"type": "turn.started"}), flush=True)
+
+if "spec" in schema_name:
+    assert sandbox == "read-only"
+    assert "docs/feature/pimc.md" in prompt
+    resolved = "【本轮修订指令】" in prompt
+    payload = {
+        "title": "PIMC 节能退出增加 IPC 冲突检查",
+        "quality_gate": "PASS" if resolved else "CLARIFY",
+        "quality_summary": "已闭环待澄清问题" if resolved else "有 1 个阻断问题",
+        "targets": ["8211"],
+        "problem": {"current": "直接发 IPC", "expected": "发送前查冲突", "delta": "新增前置冲突检查"},
+        "acceptance_criteria": [
+            {"id": "AC-001", "scenario": "冲突拦截", "criterion": "冲突时返回 ERR_IPC_CONFLICT", "scope": "8211"}
+        ],
+        "non_goals": ["不改 xhac 底层驱动"],
+        "open_questions": [
+            {
+                "id": "OQ-001",
+                "blocking": True,
+                "question": "冲突时返回什么错误码？",
+                "default_assumption": "返回 ERR_IPC_CONFLICT",
+                "resolution": "返回 ERR_IPC_CONFLICT" if resolved else "",
+            }
+        ],
+        "impact": {
+            "primary_feature": "PIMC",
+            "feature_docs": ["docs/feature/pimc.md"],
+            "scenarios": ["IPC Conflict"],
+            "flows": ["pimc_exit"],
+            "modules": ["pimc"],
+        },
+        "candidate_cps": [
+            {"id": "CCP-001", "module": "pimc", "file": "src/pimc_exit.c", "symbol": "PimcEnergyExit", "reason": "退出入口", "evidence": "verified_code"}
+        ],
+        "revision_note": "已关闭 OQ-001 并更新为 PASS" if resolved else "",
+    }
+elif "design" in schema_name:
+    assert sandbox == "read-only"
+    revised = "【本轮修订指令】" in prompt
+    payload = {
+        "design_goal": "以短锁占位方式前置 IPC 冲突检查",
+        "reuse": [{"mechanism": "g_auiPimcIpcFlag", "location": "src/pimc_exit.c", "usage": "复用标志位"}],
+        "solution": {"selected": "短锁占位检查", "rationale": "改动收口且不持锁发 IPC", "alternatives": []},
+        "flow": {"current": "PimcEnergyExit -> XhacSendIpc", "target": "PimcEnergyExit -> [短锁占位] -> 解锁 -> XhacSendIpc"},
+        "final_cps": [
+            {
+                "id": "CP-001",
+                "from_ccp": ["CCP-001"],
+                "ac_ids": ["AC-001"],
+                "module": "pimc",
+                "file": "src/pimc_exit.c",
+                "symbol": "PimcEnergyExit",
+                "change": "短锁内检测冲突并置位，解锁后发 IPC，失败回滚",
+                "exception": "失败回滚 IDLE",
+                "compatibility": "仅 8211 生效",
+                "registers": "不直接写硬件 IPC 触发寄存器",
+            }
+        ],
+        "state_contracts": [
+            {
+                "resource": "g_auiPimcIpcFlag",
+                "kind": "shared_state",
+                "contexts": ["主控任务", "ACK 回调"],
+                "lifecycle": {
+                    "init": "Init 清 0",
+                    "acquire": "短锁内检查 IDLE 置 BUSY",
+                    "release": "ACK 回调清 0",
+                    "fault_cleanup": "发送失败或超时强清 0",
+                },
+                "concurrency_rule": "短锁占位，解锁后再调 XhacSendIpc，禁止嵌套锁",
+            }
+        ],
+        "scope_guard": {
+            "allowed_paths": ["src/pimc_exit.c"],
+            "forbidden": ["禁止修改 xhac"],
+            "invariants": ["无冲突路径行为不变"],
+        },
+        "dfx": [{"aspect": "concurrency", "impact": "多线程访问状态位", "mitigation": "短锁保护"}],
+        "test_plan": [{"cp_id": "CP-001", "ac_ids": ["AC-001"], "scenarios": ["冲突拦截"], "observation": "返回码与标志位"}],
+        "risks": ["已按修订补充超时清理说明"] if revised else [],
+        "revision_note": "补充超时清理风险说明" if revised else "",
+    }
+elif "code" in schema_name:
+    assert sandbox == "workspace-write"
+    target = Path("src/pimc_exit.c")
+    target.write_text(target.read_text(encoding="utf-8") + "\n// conflict check added\n", encoding="utf-8")
+    if Path("TRIGGER_OUT_OF_SCOPE").exists():
+        Path("src/extra.c").write_text("// out of scope file\n", encoding="utf-8")
+    print(json.dumps({"type": "item.completed", "item": {"type": "file_change", "changes": [{"path": "src/pimc_exit.c"}]}}), flush=True)
+    payload = {
+        "summary": "已在分支完成冲突检查与失败回滚",
+        "cp_results": [{"cp_id": "CP-001", "status": "implemented", "files": ["src/pimc_exit.c"], "note": "已落盘"}],
+        "checks": [{"command": "syntax-check", "status": "passed", "note": "ok"}],
+        "notes": [],
+        "revision_note": "",
+    }
+else:
+    assert sandbox == "read-only"
+    assert "conflict check added" in prompt
+    payload = {
+        "summary": "覆盖全部 1 条 AC 与 CP-001",
+        "coverage": [{"ac_id": "AC-001", "cp_ids": ["CP-001"], "case_ids": ["DT-001"], "covered": True}],
+        "cases": [
+            {
+                "id": "DT-001",
+                "title": "BUSY 态拦截重复 IPC",
+                "kind": "abnormal",
+                "ac_ids": ["AC-001"],
+                "cp_ids": ["CP-001"],
+                "precondition": "8211 且 Flag=BUSY",
+                "trigger": "调用 PimcEnergyExit(0)",
+                "before_behavior": "直接发送 IPC",
+                "expected_behavior": "跳过发送并返回 ERR_IPC_CONFLICT",
+                "observation": "返回码 == ERR_IPC_CONFLICT",
+            }
+        ],
+        "code_gaps": [],
+        "revision_note": "",
+    }
+
+out_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+print(json.dumps({"type": "turn.completed"}), flush=True)
+"""
+
+
+def _git(repo, *args):
+    subprocess.run(["git", *args], cwd=repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+class SddBridgeTest(unittest.TestCase):
+    def setUp(self):
+        scope = ExitStack()
+        self.addCleanup(scope.close)
+        self.root = Path(scope.enter_context(tempfile.TemporaryDirectory()))
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        (self.repo / "docs" / "feature").mkdir(parents=True)
+        (self.repo / "docs" / "feature" / "pimc.md").write_text("# PIMC Energy Saving\n", encoding="utf-8")
+        (self.repo / "src").mkdir()
+        (self.repo / "src" / "pimc_exit.c").write_text("int PimcEnergyExit(int ch) { return 0; }\n", encoding="utf-8")
+        _git(self.repo, "init", "-b", "main")
+        _git(self.repo, "config", "user.name", "Test")
+        _git(self.repo, "config", "user.email", "test@example.com")
+        _git(self.repo, "add", ".")
+        _git(self.repo, "commit", "-m", "init")
+
+        self.fake_codex = self.root / "fake_codex.py"
+        self.fake_codex.write_text(FAKE_CODEX, encoding="utf-8")
+
+        real_tool = runner.tool
+
+        def patched_tool(name):
+            if name == "codex":
+                return [sys.executable, str(self.fake_codex)]
+            return real_tool(name)
+
+        scope.enter_context(patch.object(runner, "tool", side_effect=patched_tool))
+        self.config = {"host": "codehub.example.com", "projects": {PROJECT: {"repo_path": str(self.repo)}}}
+        self.app = create_app(self.root / ".review", self.config, sdd_home=self.root / ".sdd")
+        self.client = scope.enter_context(TestClient(self.app, base_url="http://127.0.0.1:8765"))
+        self.app.state.sdd.has_codex = True
+        self.app.state.sdd.has_git = True
+
+    def post(self, path="", body=None):
+        return self.client.post(API + path, json=body or {}, headers=HEADERS)
+
+    def wait(self):
+        with self.client.stream("GET", API + "/events") as stream:
+            snaps = [json.loads(line[6:]) for line in stream.iter_lines() if line.startswith("data: ")]
+        return snaps[-1]
+
+    def test_security_and_validation_boundaries(self):
+        self.assertEqual(self.client.post(API, json={"project": PROJECT, "requirement": "x"}).status_code, 403)
+        self.assertEqual(self.client.get(API, headers={"Origin": "https://evil.test"}).status_code, 403)
+        self.assertEqual(self.post("", {"project": "unknown", "requirement": "x"}).status_code, 400)
+        self.assertEqual(self.post("", {"project": PROJECT, "requirement": "x", "branch": "../bad"}).status_code, 400)
+        self.assertEqual(self.post("", {"project": PROJECT, "requirement": "x", "extra": 1}).status_code, 422)
+        self.assertFalse(sdd_runner.valid_branch_name("sdd/a..b"))
+        self.assertTrue(sdd_runner.valid_branch_name("sdd/req-019-ipc"))
+
+    def test_full_four_step_flow_main_repo_soft_gate_and_scope_guard(self):
+        snap = self.client.get(API).json()
+        self.assertTrue(snap["projects"][PROJECT]["has_feature_dir"])
+
+        # Launch Step 1 (spec)
+        res = self.post("", {"project": PROJECT, "requirement": "增加 IPC 冲突检查", "task_id": "REQ-019", "branch": "sdd/req-019-main"})
+        self.assertEqual(res.status_code, 200, res.text)
+        uid = res.json()["id"]
+        self.wait()
+
+        detail = self.client.get(f"{API}/{uid}").json()
+        self.assertEqual(detail["steps"]["spec"]["status"], "done")
+        self.assertEqual(detail["steps"]["spec"]["data"]["quality_gate"], "CLARIFY")
+        self.assertIn("需求规格.md", detail["files"])
+        self.assertEqual(self.client.get(f"{API}/{uid}/files/.schema-spec.json").status_code, 404)
+
+        # Soft gate blocks Step 2 until OQ resolved or accept_assumptions=True
+        self.assertEqual(self.post(f"/{uid}/steps/design/run", {}).status_code, 409)
+
+        # Ask mode does not bump version
+        ask = self.post(f"/{uid}/steps/spec/chat", {"mode": "ask", "message": "说明一下锁设计"})
+        self.assertEqual(ask.status_code, 200)
+        self.assertIn("XhacSendIpc", ask.json()["answer"])
+
+        # Revise Step 1 closes OQ-001 and bumps to v2
+        rev = self.post(f"/{uid}/steps/spec/chat", {"mode": "revise", "message": "返回 ERR_IPC_CONFLICT"})
+        self.assertEqual(rev.status_code, 200)
+        self.wait()
+        detail = self.client.get(f"{API}/{uid}").json()
+        self.assertEqual(detail["steps"]["spec"]["version"], 2)
+        self.assertEqual(detail["steps"]["spec"]["data"]["quality_gate"], "PASS")
+
+        # Step 2 (design) includes state_contracts lifecycle table
+        self.assertEqual(self.post(f"/{uid}/steps/design/run", {}).status_code, 200)
+        self.wait()
+        detail = self.client.get(f"{API}/{uid}").json()
+        self.assertEqual(detail["steps"]["design"]["status"], "done")
+        self.assertIn("共享状态生命周期与并发契约", detail["markdowns"]["design"])
+
+        # Dirty main repo blocks Step 3 in repo mode
+        dirty_flag = self.repo / "TRIGGER_OUT_OF_SCOPE"
+        dirty_flag.write_text("1", encoding="utf-8")
+        self.assertEqual(self.post(f"/{uid}/steps/code/run", {}).status_code, 409)
+        dirty_flag.unlink()
+
+        # Commit marker so fake codex also creates an out-of-scope untracked file to test scope guard
+        (self.repo / "TRIGGER_OUT_OF_SCOPE").write_text("1", encoding="utf-8")
+        _git(self.repo, "add", "TRIGGER_OUT_OF_SCOPE")
+        _git(self.repo, "commit", "-m", "marker")
+
+        # Step 3 (code) creates branch in main repo, leaves working tree uncommitted, detects out-of-scope file
+        self.assertEqual(self.post(f"/{uid}/steps/code/run", {}).status_code, 200)
+        self.wait()
+        detail = self.client.get(f"{API}/{uid}").json()
+        self.assertEqual(detail["steps"]["code"]["status"], "done")
+        self.assertTrue(detail["git"]["branch_created"])
+        gf = detail["steps"]["code"]["data"]["git_facts"]
+        self.assertEqual(gf["branch"], "sdd/req-019-main")
+        self.assertEqual(gf["out_of_scope_files"], ["src/extra.c"])
+        self.assertIn("conflict check added", detail["diff"])
+        self.assertIn("out of scope file", detail["diff"])
+        # Confirm branch is checked out and changes were NOT auto-committed
+        cur_branch = subprocess.check_output(["git", "branch", "--show-current"], cwd=self.repo, text=True).strip()
+        self.assertEqual(cur_branch, "sdd/req-019-main")
+        porcelain = subprocess.check_output(["git", "status", "--porcelain"], cwd=self.repo, text=True).strip()
+        self.assertTrue(bool(porcelain))
+
+        # Step 4 (dt) consumes real diff and outputs pure behavioral DT cases
+        self.assertEqual(self.post(f"/{uid}/steps/dt/run", {}).status_code, 200)
+        self.wait()
+        detail = self.client.get(f"{API}/{uid}").json()
+        self.assertEqual(detail["status"], "completed")
+        self.assertEqual(detail["steps"]["dt"]["data"]["cases"][0]["id"], "DT-001")
+        self.assertIn("DT用例.md", detail["files"])
+        self.assertIn("changes.diff", detail["files"])
+
+        # Revising Step 2 marks Step 3 and Step 4 stale
+        self.assertEqual(self.post(f"/{uid}/steps/design/chat", {"mode": "revise", "message": "补充超时清理"}).status_code, 200)
+        self.wait()
+        detail = self.client.get(f"{API}/{uid}").json()
+        self.assertEqual(detail["steps"]["design"]["version"], 2)
+        self.assertTrue(detail["steps"]["code"]["stale"])
+        self.assertTrue(detail["steps"]["dt"]["stale"])
+
+    def test_optional_worktree_mode_succeeds_even_with_dirty_main_repo(self):
+        # Dirty the main repo intentionally
+        (self.repo / "README.tmp").write_text("local wip\n", encoding="utf-8")
+
+        res = self.post("", {"project": PROJECT, "requirement": "worktree 测试", "git_mode": "worktree", "branch": "sdd/wt-case"})
+        self.assertEqual(res.status_code, 200, res.text)
+        uid = res.json()["id"]
+        self.wait()
+        # Accept default assumptions via soft gate directly
+        self.assertEqual(self.post(f"/{uid}/steps/design/run", {"accept_assumptions": True}).status_code, 200)
+        self.wait()
+        self.assertEqual(self.post(f"/{uid}/steps/code/run", {"git_mode": "worktree"}).status_code, 200)
+        self.wait()
+
+        detail = self.client.get(f"{API}/{uid}").json()
+        self.assertEqual(detail["steps"]["code"]["status"], "done")
+        self.assertTrue(detail["git"]["worktree_path"])
+        # Main repo stayed on main untouched
+        cur_branch = subprocess.check_output(["git", "branch", "--show-current"], cwd=self.repo, text=True).strip()
+        self.assertEqual(cur_branch, "main")
+        self.assertIn("conflict check added", detail["diff"])

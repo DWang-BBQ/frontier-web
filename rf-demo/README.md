@@ -1,6 +1,6 @@
 # Frontier RF · 射频研发工作台
 
-单文件版可离线体验。Review 另有可选的本地执行服务，其他工作流仍使用浏览器模拟任务。全局 Linux 调试选项只改变模拟运行的环境标签。FIR 采用浏览器内窗函数法演示，PA 示例曲线和 KPI 分别构造，仅用于验证工作流。请用非敏感样例试用 CSV 导入，文件数据会保存到浏览器本地存储中。
+单文件版可离线体验。SDD 开发与 Review 均提供可选的本地执行服务，其他工作流仍使用浏览器模拟任务。全局 Linux 调试选项只改变模拟运行的环境标签。FIR 采用浏览器内窗函数法演示，PA 示例曲线和 KPI 分别构造，仅用于验证工作流。请用非敏感样例试用 CSV 导入，文件数据会保存到浏览器本地存储中。
 
 - 直接打开 [dist/Frontier-RF.html](./dist/Frontier-RF.html) 体验单文件版。该文件由构建生成，可以单独复制。不同浏览器、地址与离线文件的记录各自独立。
 - 打开或刷新首页时，Frontier 标志会短暂出现。点击、按键或滚动均可跳过。直接进入其他页面、站内返回首页或启用系统的“减少动态效果”时，会跳过片头。
@@ -8,6 +8,14 @@
 - 首页进入 Chat 或 Workflow，也可从左侧直达各工具。用 `Ctrl+K` 搜索工具、工单、运行、Skill 和资料，按 `Esc` 关闭详情。试用建议见[设计说明](../implementation_plan_v2.md)。
 - 在智能对话或工作流里，输入 `/` 选择工具，点 `+` 关联工单。按 `Enter` 发送或生成计划，按 `Shift+Enter` 换行。智能对话使用本地规则，试试“对 ISS-048 做 Review”，再发“再做 DT”，点“转到工作流”查看带工单的计划。对话在页面内切换时保留，刷新后清空。麦克风与声波按钮只演示示例文字，不采集音频。
 - 代码开发的 Review 和 DT 门禁可分别执行。Graphify 展示内置示例模块，BBIT 日志来自模拟射频 UT。CP 分析用虚拟扫功率数据演示 LMBA 两路输入的幅相关系。所有示例均未连接实际仓库、板卡或供方数据源。
+
+## SDD 规格驱动开发（Codex）
+
+在左侧「代码开发 → SDD 开发 → 查看示例」可离线体验完整 4 步流程（`需求规格.md` → `详细设计.md` → `变更摘要.md` → `DT用例.md`），含共享状态生命周期与防死锁契约、软门禁待澄清问题及 Codex 追问/修订闭环。所有文档与代码修订均由 Agent 执行，前端保持只读。
+
+- 后端脚本独立整理在 [bridge/sdd](./bridge/sdd/README.md)（`schema.py` / `runner.py` / `service.py`），复用同一本地服务（`python -m bridge.service`）与 `review.local.json` 的 `projects` 配置（仅需 `repo_path`，可选 `base_branch` 与 `feature_dir`，默认自动探测仓库内 `docs/feature` 特性知识库）。
+- Step 1 / 2 / 4 使用 `codex exec --sandbox read-only` 产出受 Schema 约束的结构化 `sdd.json` 并确定性渲染对应 Markdown；Step 3 默认在主仓库校验工作区干净后 `git checkout -b`（不自动 commit，也支持可选 `worktree` 模式），再执行 `codex exec --sandbox workspace-write` 并由后端直出真实 `changes.diff` 与 Scope Guard 范围核验。
+- 数据保存在本机 `.sdd/` 目录，离线测试可运行 `npm test` 与 `python -m unittest discover -s tests -p test_sdd.py`。
 
 ## Review 只读检视
 

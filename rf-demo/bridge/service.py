@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import reports, runner
+from .sdd import service as sdd_service
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -201,20 +202,23 @@ class Reviews:
             self.discussing.discard(key)
 
 
-def create_app(home=ROOT / ".review", config=None):
+def create_app(home=ROOT / ".review", config=None, sdd_home=None):
     @asynccontextmanager
     async def lifespan(app):
         path = ROOT / "review.local.json"
         local = config if config is not None else (json.loads(path.read_text("utf-8-sig")) if path.exists() else {})
         app.state.store = store = Reviews(home, local)
+        sdd_dir = Path(sdd_home) if sdd_home is not None else (ROOT / ".sdd" if Path(home) == ROOT / ".review" else Path(home).parent / ".sdd")
+        app.state.sdd = sdd_store = sdd_service.SddStore(sdd_dir, local)
         try:
             yield
         finally:
-            jobs = list(store.jobs.values())
+            jobs = [*store.jobs.values(), *sdd_store.jobs.values()]
             for job in jobs:
                 job.cancel()
             await asyncio.gather(*jobs, return_exceptions=True)
             store.db.close()
+            sdd_store.db.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -225,7 +229,7 @@ def create_app(home=ROOT / ".review", config=None):
         if (not re.fullmatch(r"(127\.0\.0\.1|localhost)(:\d+)?", host)
                 or origin and origin != "http://" + host
                 or request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")
-                or request.method == "POST" and request.headers.get("x-frontier") != "review"):
+                or request.method == "POST" and request.headers.get("x-frontier") not in ("review", "sdd")):
             return JSONResponse({"detail": "仅允许本机工作台访问。"}, status_code=403)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
@@ -289,6 +293,8 @@ def create_app(home=ROOT / ".review", config=None):
         if not file.is_file() or file.resolve().parent != store.home / uid:
             raise HTTPException(404)
         return FileResponse(file, filename=name, media_type="application/octet-stream")
+
+    app.include_router(sdd_service.router())
 
     if (ROOT / "dist").exists():
         app.mount("/", StaticFiles(directory=ROOT / "dist", html=True))

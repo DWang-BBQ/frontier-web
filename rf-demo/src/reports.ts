@@ -28,8 +28,21 @@ export function report(run: Run, step: number, task?: WorkbenchTask) {
     dataset === 'pa-case-2' ? '高温突发前 2 ms 漂移。热记忆和包络状态残留均为待验证假设，建议固定功率对比冷启动和热启动。' :
     dataset === 'pa-case-3' ? '检查双载波功率分配和削峰门限，分别保存 EVM、邻道泄漏和 PAE。' : '输入仅含对比曲线。请补充采样率、频偏、功率和原始 IQ 后复测，当前无法判定根因。'
   const reports = {
-    sdd: [checks, '接口与处理步骤\n1. 校验工况、参数和寄存器边界。\n2. 应用候选配置，异常时恢复上一版本。\n3. 对比变更前后指标，验证超时与回滚。\n\n验收条目\n' + checks,
-      '模拟变更包括参数校验、配置切换和回归用例。', (verdict(run) || '审查完成') + '\n' + evidence, 'DT 48/48 · 回归 12/12（演示）\n候选目标为 staging，等待发布审批。', '模拟推送到 staging 完成，没有写入仓库。'],
+    sdd: run.planVersion
+      ? [
+          checks,
+          '方案决策与 Final CP\n1. 优先复用已有机制，闭合共享状态生命周期与防死锁约束。\n2. 明确编码护栏（允许改动文件与不变量）。\n\n验收条目\n' + checks,
+          '已在独立开发分支按 Final CP 落地代码变更，保留工作区供本地复核。',
+          '已结合需求 AC、Final CP 与真实分支 Diff 输出行为级 DT 用例设计。',
+        ]
+      : [
+          checks,
+          '接口与处理步骤\n1. 校验工况、参数和寄存器边界。\n2. 应用候选配置，异常时恢复上一版本。\n3. 对比变更前后指标，验证超时与回滚。\n\n验收条目\n' + checks,
+          '模拟变更包括参数校验、配置切换和回归用例。',
+          (verdict(run) || '审查完成') + '\n' + evidence,
+          'DT 48/48 · 回归 12/12（演示）\n候选目标为 staging，等待发布审批。',
+          '模拟推送到 staging 完成，没有写入仓库。',
+        ],
     pa: [task?.spec ?? input, dataset?.startsWith('custom') ? '未附 KPI，保留导入曲线供人工检查。' : '已关联优化前后样例，请在 PA 分析台查看原始曲线。',diag],
     review: run.planVersion ? [task?.repoPath ?? input, evidence, (verdict(run) || '审查结束') + '\n' + (review?.summary ?? '无关联代码片段，待人工复核。')] :
       [task?.repoPath ?? input, evidence, tests, gate + '\n' + evidence],

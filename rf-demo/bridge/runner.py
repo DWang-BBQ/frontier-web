@@ -19,14 +19,19 @@ MR = re.compile(r"/([a-zA-Z0-9_][\w.-]*(?:/[a-zA-Z0-9_][\w.-]*)+)/(?:-/)?merge_r
 @dataclass(frozen=True)
 class Project:
     repo_path: str
-    review_root: str
+    review_root: str = ""
     profile: str = "taihang_rf"
     python: str = sys.executable
+    base_branch: str = ""
+    feature_dir: str = "docs/feature"
 
-    def check(self):
+    def check_repo(self):
         if not Path(self.repo_path).is_absolute() or not Path(self.repo_path).is_dir():
             raise ValueError("请检查本机项目配置中的 repo_path。")
-        if not Path(self.review_root).is_absolute() or not (Path(self.review_root) / "review.py").is_file():
+
+    def check(self):
+        self.check_repo()
+        if not self.review_root or not Path(self.review_root).is_absolute() or not (Path(self.review_root) / "review.py").is_file():
             raise ValueError("请检查本机项目配置中的 review_root。")
         if not Path(self.python).is_absolute() or not Path(self.python).is_file():
             raise ValueError("请检查检视引擎的 Python 解释器路径。")

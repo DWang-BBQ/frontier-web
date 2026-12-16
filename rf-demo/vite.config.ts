@@ -6,7 +6,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   devtools: false,
   server: {
-    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/review.local.json', '**/.review/**', '**/.venv/**'] },
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/review.local.json', '**/.review/**', '**/.sdd/**', '**/.venv/**'] },
   },
   plugins: [react(), tailwindcss()],
 })

@@ -29,9 +29,7 @@ export const plans: Record<Flow, Step[]> = {
     { name: '拆解需求与验收项', agent: 'Spec Agent', output: '需求规格.md' },
     { name: '编写详设与测试计划', agent: 'Design Agent', output: '详细设计.md', approval: '确认详细设计' },
     { name: '生成代码变更', agent: 'Code Agent', output: '变更摘要.md' },
-    { name: 'Review 代码审查', agent: 'Review Agent', output: '审查报告.md' },
-    { name: 'DT 门禁与回归测试', agent: 'DT Runner', output: '回归报告.md', approval: '确认发布推送' },
-    { name: '模拟发布与推送', agent: 'Release Agent', output: '发布回执.md' },
+    { name: 'DT 用例设计', agent: 'DT Behavior', output: 'DT用例.md' },
   ],
   fir: [
     { name: '校验采样率与截止频率', agent: 'Spec Agent', output: '参数快照.json' },
@@ -114,7 +112,7 @@ const originalPlans: Partial<Record<Flow, Step[]>> = {
   sdd: [...plans.sdd.slice(0, 3),
     { name: '审查代码与执行 DT', agent: 'Review Agent', output: '门禁报告.md' },
     { name: '构建与回归测试', agent: 'Test Agent', output: '回归报告.md', approval: '确认发布推送' },
-    plans.sdd[5]],
+    { name: '模拟发布与推送', agent: 'Release Agent', output: '发布回执.md' }],
   board: [
     { name: '确认板号与固件', agent: 'Lab Agent', output: '板卡配置.md', approval: '确认单板验证' },
     plans.board[1], { ...plans.board[2], name: '采集射频指标' },
@@ -129,7 +127,7 @@ export function verdict(r: Run) {
   if (r.taskId === 'ISS-048') {
     if (r.kind === 'review' && r.step >= planFor(r).length) return 'HIGH · 缺少超时处理，审查未通过'
     if (r.kind === 'dt' && r.step >= plans.dt.length) return 'DT 未通过 · WAIT_HW_FREEZE 超时用例失败'
-    if (r.kind === 'sdd' && r.step >= 4) return 'HIGH · 缺少超时处理，交付暂停'
+    if (r.kind === 'sdd' && !r.planVersion && r.step >= 4) return 'HIGH · 缺少超时处理，交付暂停'
   }
   if (r.kind === 'board' && r.taskId === 'REQ-012' && r.step >= 4)
     return '右邻道 ACLR 超标 0.2 dB'

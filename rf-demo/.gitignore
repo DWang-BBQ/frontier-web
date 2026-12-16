@@ -13,6 +13,7 @@ dist-ssr
 *.local
 review.local.json
 .review/
+.sdd/
 .venv/
 __pycache__/
 

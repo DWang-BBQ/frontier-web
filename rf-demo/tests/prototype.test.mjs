@@ -42,16 +42,15 @@ test('only follow-ups inherit the last ticket, and an explicit ticket wins', () 
   assert.deepEqual(resolveIntent('设计 FIR', previous), {ticket:'',intent:'设计 FIR'})
 })
 
-test('SDD pauses twice, including after a reload or long absence', () => {
+test('4-step SDD pauses for design approval, including after a reload or long absence', () => {
   const first = advance(start('sdd'), 100)
   assert.equal(first.phase, 'waiting')
   assert.equal(first.step, 2)
+  assert.equal(plans.sdd.length, 4)
+  assert.deepEqual(plans.sdd.map(s => s.output), ['需求规格.md', '详细设计.md', '变更摘要.md', 'DT用例.md'])
   const saved = JSON.parse(JSON.stringify(first))
   assert.deepEqual(advance(saved, 2000), first)
-  const second = advance(decide(saved,'approve',2000), 3000)
-  assert.equal(second.phase, 'waiting')
-  assert.equal(second.step, 5)
-  const done = advance(decide(second,'approve',3000), 4000)
+  const done = advance(decide(saved,'approve',2000), 4000)
   assert.equal(done.phase, 'done')
   assert.equal(done.step, plans.sdd.length)
   assert.equal(progress(done, 4000), 100)
@@ -65,8 +64,8 @@ test('cancellation and rejection never resume from a late approval', () => {
   }
 })
 
-test('a high finding stops SDD before release, and retains its own verdict', () => {
-  const r = start('sdd', {taskId:'ISS-048'})
+test('a legacy 6-step SDD run retains its original high finding verdict before release', () => {
+  const r = { ...start('sdd', {taskId:'ISS-048'}), planVersion: undefined }
   const blocked = advance(decide(advance(r,100),'approve',100),999)
   assert.equal(blocked.step, 4)
   assert.equal(stateLabel(blocked),'未通过')
