@@ -94,7 +94,7 @@ export function RunTable({ runs, open, more }: {runs:Run[]; open:(id:string)=>vo
   const visible = more ? filtered.slice(0, 5) : filtered
   return <section className="wb-card run-table">
     <div className="wb-row table-title">
-      <h2>{more ? '近期运行' : '全部任务'}</h2>
+        <h2>{more ? '近期运行' : '模拟任务'}</h2>
       {more ? <button className="wb-link" onClick={more}>查看全部<ChevronRight size={14}/></button> :
         <div className="wb-tabs">{['全部','运行中','待处理','异常','已完成','已终止'].map((t,i) =>
           <button key={t} aria-pressed={tab === i} onClick={() => filter(i)}>{t}</button>)}</div>}
@@ -129,7 +129,7 @@ export function TaskCount({runs}:{runs:Run[]}) {
   return <>{n > 0 && <i className="bell-mark"/>}<span className="sr-only">待办 {n} 条</span></>
 }
 
-export function Running({runs}:{runs:Run[]}) {
-  const n = runs.filter(r => r.phase === 'running').length
+export function Running({runs,reviews=0}:{runs:Run[];reviews?:number}) {
+  const n = runs.filter(r => r.phase === 'running').length + reviews
   return <span className="wb-inline"><Clock3 size={14}/>{n} 个运行中</span>
 }

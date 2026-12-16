@@ -5,5 +5,8 @@ import { defineConfig } from 'vite'
 // https://vite.dev/config/
 export default defineConfig({
   devtools: false,
+  server: {
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/review.local.json', '**/.review/**', '**/.venv/**'] },
+  },
   plugins: [react(), tailwindcss()],
 })

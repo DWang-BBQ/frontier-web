@@ -11,7 +11,7 @@ export const descriptions: Record<Flow, string> = {
   fir: '配置低通滤波器，预览并生成定点系数',
   pa: '对比 PA 曲线，定位 DPD 异常',
   cp: 'LMBA 双路输入 · 对比供方数据中的幅度与相位关系',
-  review: '审查代码变更，定位风险和相关代码',
+  review: '检视 CodeHub MR，对比行为变化，逐条讨论修改方案',
   dt: '选择版本与用例范围，查看测试结果和门禁结论',
   graphify: '查看代码架构，沿调用关系探索上下游模块',
   board: '选择单板与固件，模拟验证射频用例',

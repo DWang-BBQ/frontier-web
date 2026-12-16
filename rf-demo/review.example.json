@@ -1,0 +1,11 @@
+{
+  "host": "codehub.example.com",
+  "projects": {
+    "org/group/repo": {
+      "repo_path": "/work/repo",
+      "review_root": "/work/repo/docs/feature-based-review",
+      "profile": "taihang_rf",
+      "python": "/work/repo/docs/feature-based-review/.venv/bin/python"
+    }
+  }
+}

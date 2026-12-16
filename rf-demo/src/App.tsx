@@ -15,6 +15,8 @@ import { TasksModule } from './Items'
 import { Dashboard, Inbox, RunTable, Running, TaskCount } from './Dashboard'
 import { Environment, Picker, Setup } from './Launch'
 import { RunDetail } from './RunDetail'
+import { ReviewList, ReviewPage } from './review/ReviewPage'
+import { useReviews } from './review/api'
 import { saveFile } from './reports'
 
 const pages = {
@@ -43,12 +45,18 @@ function initial() {
 }
 function currentPage(): Page {
   const v = location.hash.slice(1)
+  if (v.startsWith('review/')) return 'review'
   return Object.hasOwn(pages, v) ? v as Page : 'home'
+}
+function currentReview() {
+  return location.hash.match(/^#review\/(example|[a-f0-9]{32})$/)?.[1] ?? ''
 }
 
 export default function App() {
   const [seed] = useState(initial)
   const [page, setPage] = useState(currentPage)
+  const reviews = useReviews()
+  const [reviewId, setReviewId] = useState(currentReview)
   const [intent, setIntent] = useState({id:0, text:''})
   const [tasks, setTasks] = useState(seed.tasks)
   const [skills, setSkills] = useState(seed.skills)
@@ -116,6 +124,7 @@ export default function App() {
       }
     }
     function onHash() {
+      setReviewId(currentReview())
       setPage(currentPage()); setInitialTask(''); setPreset(undefined); setTaps(undefined)
       close(); window.scrollTo(0,0)
     }
@@ -144,6 +153,7 @@ export default function App() {
   }
   function go(p:Page, item = '', source?: Run, requestedTaps?:number) {
     close()
+    setReviewId('')
     setInitialTask(item); setPreset(source); setTaps(requestedTaps)
     if (p==='pa' && item) setPa(tasks.find(t=>t.id===item)?.linkedPaId ?? pa)
     if (location.hash !== '#' + p) history.pushState(null, '', '#' + p)
@@ -218,7 +228,7 @@ export default function App() {
         {items.map(p => {
           const [label,Icon] = pages[p]
           return <button key={p} title={label} aria-label={label} aria-current={page === p ? 'page' : undefined} onClick={() => go(p)}>
-            <Icon size={18}/><span>{label}</span>{p === 'runs' && count > 0 && <b>{count}</b>}
+            <Icon size={18}/><span>{label}</span>{p === 'runs' && count + reviews.running > 0 && <b>{count + reviews.running}</b>}
           </button>
         })}
       </div>)}</nav>
@@ -233,7 +243,7 @@ export default function App() {
         </div>
         <div className="wb-tools">
           <button className="wb-search" aria-label="搜索" onClick={() => setPopup('search')}><Search size={16}/><span>搜索工单、运行、资料</span><kbd>Ctrl K</kbd></button>
-          <Environment env={env} set={setEnv}/>
+          {page!=='review'&&<Environment env={env} set={setEnv}/>}
           <button className="wb-icon" aria-label="查看待办" onClick={() => setPopup('inbox')}><Bell size={18}/><TaskCount runs={runs}/></button>
         </div>
       </header>
@@ -251,7 +261,7 @@ export default function App() {
         {(page === 'dashboard' || page === 'runs') && <>
           <div className="wb-title">
             <div className="wb-inline"><h1>{page === 'dashboard' ? '研发工作台' : '运行中心'}</h1>
-              {page === 'dashboard' ? <span className="demo-mark"><FlaskConical size={13}/>模拟模式</span> : <Running runs={runs}/>}
+              {page === 'dashboard' ? <span className="demo-mark"><FlaskConical size={13}/>模拟模式</span> : <Running runs={runs} reviews={reviews.running}/>}
             </div>
             <div className="wb-inline">
               <button className="wb-btn" onClick={() => setPopup('task')}><SquarePlus size={15}/>新建工单</button>
@@ -259,9 +269,10 @@ export default function App() {
             </div>
           </div>
           {page === 'dashboard' ? <Dashboard runs={runs} open={openRun} showPa={showPa} more={() => go('runs')}/> :
-            <RunTable runs={runs} open={openRun}/>}
+            <><ReviewList runs={reviews.data?.runs??[]} center/><RunTable runs={runs} open={openRun}/></>}
         </>}
-        {(page === 'sdd' || page === 'fir' || page === 'board' || page === 'review' || page === 'dt') &&
+        {page==='review'&&<ReviewPage key={reviewId+initialTask} id={reviewId} service={reviews} tasks={tasks} initial={initialTask} copy={copy}/>}
+        {(page === 'sdd' || page === 'fir' || page === 'board' || page === 'dt') &&
           <Setup key={page + initialTask + preset?.id + taps} kind={page} tasks={tasks} initialTask={initialTask} env={env} start={start} runs={runs} open={openRun} preset={preset} taps={taps}/>}
         {(page === 'cp' || page === 'graphify' || page === 'logs') &&
           <AnalysisPage key={page + initialTask + preset?.id} kind={page} runs={runs} taskId={initialTask} preset={preset}

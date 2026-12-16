@@ -24,6 +24,9 @@ page = page.replace(js[0], () => '<script type="module">' + script + '</script>'
 if (page.includes('/assets/') || /<script [^>]*src=/.test(page) || /url\([^)]*\.woff2/.test(styles))
   throw new Error('Unbundled assets detected')
 writeFileSync(resolve(dist, 'Frontier-RF.html'), page)
+// A direct offline entry for reviewing the sample without changing the main landing page.
+writeFileSync(resolve(dist, 'Frontier-Review.html'), page.replace('</head>',
+  '<script>if (!location.hash) history.replaceState(null, "", "#review/example")</script></head>'))
 // Keep the preview URL and the former offline link usable after the homepage switch.
 writeFileSync(resolve(dist, 'cover.html'), read('index.html'))
 writeFileSync(resolve(dist, 'Frontier-Cover.html'), page)
