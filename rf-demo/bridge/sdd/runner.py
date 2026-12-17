@@ -1,10 +1,12 @@
 """Git branch/diff isolation and real Codex CLI execution for SDD."""
 import asyncio
+import hashlib
 import json
 import os
 import re
 import subprocess
 import tempfile
+from collections import deque
 from pathlib import Path
 
 from .. import runner
@@ -44,7 +46,7 @@ def default_branch_name(task_id, uid):
     return f"sdd/{prefix}-{uid[:6]}"
 
 
-async def _git(args, cwd, timeout=30, check=True):
+async def _git(args, cwd, timeout=30, check=True, strip=True):
     proc = await asyncio.create_subprocess_exec(
         *runner.tool("git"), *args, cwd=cwd, env=runner.env(),
         start_new_session=os.name != "nt", stdin=subprocess.DEVNULL,
@@ -52,7 +54,9 @@ async def _git(args, cwd, timeout=30, check=True):
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout)
-        text = out.decode("utf-8", "replace").strip()
+        text = out.decode("utf-8", "replace")
+        if strip:
+            text = text.strip()
         err_text = err.decode("utf-8", "replace").strip()
         if check and proc.returncode:
             raise RuntimeError(err_text or f"git {' '.join(args)} failed")
@@ -63,11 +67,14 @@ async def _git(args, cwd, timeout=30, check=True):
 
 async def git_base_info(repo_path, preferred_base=""):
     """Inspect repository HEAD / base branch without mutating anything."""
+    code, prefix, _ = await _git(["rev-parse", "--show-prefix"], repo_path, check=False)
+    if code or prefix:
+        raise ValueError("请将 repo_path 配置为 Git 工作区根目录。")
     base = (preferred_base or "").strip()
     if not base:
         code, current, _ = await _git(["branch", "--show-current"], repo_path, check=False)
         base = current if code == 0 and current else "HEAD"
-    code, sha, _ = await _git(["rev-parse", "--verify", f"{base}^{{commit}}"], repo_path, check=False)
+    code, sha, _ = await _git(["rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}"], repo_path, check=False)
     if code != 0 or not runner.SHA.fullmatch(sha):
         raise ValueError(f"无法解析基线版本 `{base}`，请检查仓库提交记录或基线分支名。")
     return base, sha
@@ -81,16 +88,18 @@ async def check_branch_ready(repo_path, mode, base_branch, branch):
     if code == 0:
         raise ValueError(f"分支 `{branch}` 已存在，请更换分支名。")
     if mode == "repo":
-        _, status, _ = await _git(["status", "--porcelain"], repo_path)
+        _, status, _ = await _git(["status", "--porcelain", "--untracked-files=all"], repo_path)
         if status:
-            raise ValueError("主仓库当前存在未提交修改，请先提交/暂存后再落盘代码，或勾选 worktree 模式。")
+            raise ValueError("主仓库当前存在未提交修改，请先保存到其他位置或提交，或勾选 worktree 模式。")
     return base_sha
 
 
-async def prepare_branch(repo_path, mode, base_branch, branch, folder):
+async def prepare_branch(repo_path, mode, base_branch, branch, folder, expected_sha):
     """Create the target branch before Step 3 coding (main repo by default, worktree optional)."""
     base_sha = await check_branch_ready(repo_path, mode, base_branch, branch)
 
+    if base_sha != expected_sha:
+        raise ValueError("基线提交已变化，未创建分支。")
     if mode == "worktree":
         wt = (Path(folder) / "worktree").resolve()
         if wt.exists():
@@ -108,104 +117,98 @@ async def prepare_branch(repo_path, mode, base_branch, branch, folder):
     return repo_path, base_sha, None
 
 
-async def verify_branch(workdir, expected_branch):
+async def verify_branch(workdir, expected_branch, base_sha):
     if not Path(workdir).is_dir():
         raise ValueError("代码工作目录不存在，无法继续修订。")
     _, current, _ = await _git(["branch", "--show-current"], workdir)
     if current != expected_branch:
         raise ValueError(f"当前目录位于分支 `{current or 'detached'}`，请切回 `{expected_branch}` 后再继续。")
+    _, head, _ = await _git(["rev-parse", "--verify", "HEAD"], workdir)
+    if head != base_sha:
+        raise ValueError("开发分支的提交已变化，请检查基线。原任务仅支持未提交的工作区变更。")
 
 
 def _in_scope(path, allowed_paths):
-    if not allowed_paths:
-        return True
-    norm = path.replace("\\", "/").lstrip("./")
+    # Keep dotfiles distinct and never broaden scope when no paths were supplied.
     for raw in allowed_paths:
-        target = raw.replace("\\", "/").lstrip("./")
-        if not target:
+        target = raw.replace("\\", "/").removeprefix("./")
+        if not target or target.startswith("/") or ".." in target.split("/"):
             continue
-        if target.endswith("/") and norm.startswith(target):
-            return True
-        if norm == target:
+        if path == target or (target.endswith("/") and path.startswith(target)):
             return True
     return False
 
 
-def _untracked_diff(workdir, rel_path, max_bytes=120_000):
+def _untracked_diff(workdir, rel_path, digest, max_bytes=120_000):
     full = Path(workdir) / rel_path
-    try:
-        raw = full.read_bytes()
-    except OSError:
-        return 0, ""
+    if full.is_symlink():
+        raw = os.fsencode(os.readlink(full))
+        digest.update(hashlib.sha256(raw).digest())
+        truncated = False
+    else:
+        if not full.is_file() or not full.resolve().is_relative_to(Path(workdir).resolve()):
+            raise ValueError(f"无法读取新增文件 {rel_path}，请核对工作区。")
+        with full.open("rb") as stream:
+            raw = stream.read(max_bytes)
+            checksum = hashlib.sha256(raw)
+            truncated = False
+            for chunk in iter(lambda: stream.read(128 * 1024), b""):
+                checksum.update(chunk)
+                truncated = True
+            digest.update(checksum.digest())
     if b"\x00" in raw[:4096]:
         return 0, f"diff --git a/{rel_path} b/{rel_path}\nnew file\nBinary file {rel_path} added\n"
-    text = raw[:max_bytes].decode("utf-8", "replace")
-    lines = text.splitlines()
+    lines = raw.decode("utf-8", "replace").splitlines()
     body = "\n".join("+" + line for line in lines)
     header = f"diff --git a/{rel_path} b/{rel_path}\nnew file\n--- /dev/null\n+++ b/{rel_path}\n@@ -0,0 +1,{len(lines)} @@\n"
-    return len(lines), header + body + ("\n...（新文件内容已截断）\n" if len(raw) > max_bytes else "\n")
+    return len(lines), header + body + ("\n...（新文件内容已截断）\n" if truncated else "\n")
 
 
-async def collect_git_facts(workdir, base_sha, branch, allowed_paths, folder):
-    """Independently compute real git diff & scope-guard verification from the branch."""
-    _, numstat_out, _ = await _git(["diff", "--numstat", "--no-ext-diff", base_sha], workdir, check=False)
-    _, name_status_out, _ = await _git(["diff", "--name-status", "--no-ext-diff", base_sha], workdir, check=False)
-    _, diff_out, _ = await _git(["diff", "--no-ext-diff", "--no-textconv", base_sha], workdir, check=False)
-    _, untracked_out, _ = await _git(["ls-files", "--others", "--exclude-standard"], workdir, check=False)
-
-    statuses = {}
-    for line in name_status_out.splitlines():
-        parts = line.split("\t")
-        if len(parts) >= 2:
-            statuses[parts[-1].replace("\\", "/")] = parts[0][:1]
-
+async def collect_git_facts(workdir, base_sha, branch, allowed_paths):
+    """Fail closed on Git errors. Treat renames as delete + add to check both paths."""
+    await verify_branch(workdir, branch, base_sha)
+    args = ["--no-ext-diff", "--no-textconv", "--no-renames", base_sha, "--"]
+    _, names, _ = await _git(["diff", "-z", "--name-status", *args], workdir, strip=False)
+    _, counts, _ = await _git(["diff", "-z", "--numstat", *args], workdir, strip=False)
+    _, diff, _ = await _git(["-c", "core.quotePath=false", "diff", "--full-index",
+                            "--no-color", "--src-prefix=a/", "--dst-prefix=b/", *args], workdir, strip=False)
+    _, untracked, _ = await _git(["ls-files", "-z", "--others", "--exclude-standard"], workdir, strip=False)
+    paths = names.removesuffix("\0").split("\0") if names else []
+    statuses = dict(zip(paths[1::2], paths[::2], strict=True))
     stats = {}
-    for line in numstat_out.splitlines():
-        parts = line.split("\t")
-        if len(parts) >= 3:
-            added = int(parts[0]) if parts[0].isdigit() else 0
-            deleted = int(parts[1]) if parts[1].isdigit() else 0
-            stats[parts[-1].replace("\\", "/")] = (added, deleted)
+    for row in counts.split("\0"):
+        if row:
+            added, deleted, path = row.split("\t", 2)
+            stats[path] = (int(added) if added.isdigit() else 0, int(deleted) if deleted.isdigit() else 0)
+    if statuses.keys() != stats.keys() or any(s == "U" for s in statuses.values()):
+        raise ValueError("工作区正在变化或存在未合并冲突，请核对后重试。")
 
-    files = []
-    seen = set()
-    for path, status in statuses.items():
-        seen.add(path)
-        added, deleted = stats.get(path, (0, 0))
-        files.append({
-            "path": path,
-            "status": status,
-            "added": added,
-            "deleted": deleted,
-            "in_scope": _in_scope(path, allowed_paths),
-        })
-
-    extra_diffs = []
-    for raw_path in untracked_out.splitlines():
-        path = raw_path.strip().replace("\\", "/")
-        if not path or path in seen:
+    digest = hashlib.sha256(diff.encode("utf-8"))
+    digest.update(untracked.encode("utf-8"))
+    patches = [diff]
+    for path in untracked.split("\0"):
+        if not path:
             continue
-        added, patch = _untracked_diff(workdir, path)
-        if patch:
-            extra_diffs.append(patch)
-        files.append({
-            "path": path,
-            "status": "A",
-            "added": added,
-            "deleted": 0,
-            "in_scope": _in_scope(path, allowed_paths),
-        })
-
-    full_diff = "\n".join(part for part in (diff_out, *extra_diffs) if part).strip()
-    (Path(folder) / "changes.diff").write_text(full_diff + ("\n" if full_diff else ""), encoding="utf-8")
-    out_of_scope = [f["path"] for f in files if not f["in_scope"]]
+        if path in statuses:
+            raise ValueError(f"文件 {path} 同时存在删除和新增，请先核对暂存区。")
+        added, patch = _untracked_diff(workdir, path, digest)
+        patches.append(patch)
+        statuses[path] = "A"
+        stats[path] = (added, 0)
+    await verify_branch(workdir, branch, base_sha)
+    files = [
+        {"path": path, "status": status, "added": stats[path][0], "deleted": stats[path][1],
+         "in_scope": _in_scope(path, allowed_paths)}
+        for path, status in statuses.items()
+    ]
     return {
         "branch": branch,
         "base_sha": base_sha,
         "changed_files": files,
-        "out_of_scope_files": out_of_scope,
+        "out_of_scope_files": [f["path"] for f in files if not f["in_scope"]],
         "diff_file": "changes.diff",
-    }, full_diff
+        "fingerprint": digest.hexdigest(),
+    }, "".join(patches).replace("\r\n", "\n").replace("\r", "\n")
 
 
 def parse_codex_event(line):
@@ -287,16 +290,24 @@ async def run_codex_step(step, workdir, folder, prompt, log, timeout=1800):
         limit=2 * 1024 * 1024,
     )
     last_agent_text = ""
-    raw_lines = []
+    raw_lines = deque(maxlen=200)
     try:
         assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
-        proc.stdin.write(prompt.encode("utf-8"))
-        await proc.stdin.drain()
-        proc.stdin.close()
+        async def send_prompt():
+            try:
+                proc.stdin.write(prompt.encode("utf-8"))
+                await proc.stdin.drain()
+            finally:
+                proc.stdin.close()
 
         async def drain_stderr():
-            return (await proc.stderr.read()).decode("utf-8", "replace")
+            tail = bytearray()
+            while block := await proc.stderr.read(65536):
+                tail.extend(block)
+                del tail[:-131072]
+            return tail.decode("utf-8", "replace")
 
+        stdin_task = asyncio.create_task(send_prompt())
         stderr_task = asyncio.create_task(drain_stderr())
         try:
             async with asyncio.timeout(timeout):
@@ -304,7 +315,7 @@ async def run_codex_step(step, workdir, folder, prompt, log, timeout=1800):
                     line = raw.decode("utf-8", "replace").strip()
                     if not line:
                         continue
-                    raw_lines.append(line)
+                    raw_lines.append(line[:8192])
                     stage = parse_codex_event(line)
                     if stage:
                         log(stage)
@@ -317,14 +328,16 @@ async def run_codex_step(step, workdir, folder, prompt, log, timeout=1800):
                         pass
                 code = await proc.wait()
                 err_text = await stderr_task
-        except Exception:
+                if code == 0:
+                    await stdin_task
+        finally:
+            stdin_task.cancel()
             stderr_task.cancel()
-            await asyncio.gather(stderr_task, return_exceptions=True)
-            raise
+            await asyncio.gather(stdin_task, stderr_task, return_exceptions=True)
 
-        # Keep full diagnostic log inside the run directory only.
+        # Keep a bounded diagnostic log inside the run directory only.
         log_file = folder / f"codex-{step}.log"
-        log_file.write_text("\n".join(raw_lines[-200:]) + ("\n---STDERR---\n" + err_text if err_text else ""), encoding="utf-8")
+        log_file.write_text("\n".join(raw_lines) + ("\n---STDERR---\n" + err_text if err_text else ""), encoding="utf-8")
 
         if code != 0:
             raise RuntimeError(f"Codex 退出码异常（{code}），请查看运行目录日志。")
@@ -335,6 +348,7 @@ async def run_codex_step(step, workdir, folder, prompt, log, timeout=1800):
             payload = _extract_json_payload(last_agent_text)
         else:
             raise ValueError("Codex 未生成结构化产物文件。")
+        sdd_schema.validate_shape(step, payload)
         return sdd_schema.normalize_step(step, payload)
     finally:
         await runner.stop(proc)

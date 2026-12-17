@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { sampleRun, type ChatMode, type GitMode, type SddRevision, type SddRun, type SddSnapshot, type SddStep } from './model'
 
 export const sddApi = '/api/sdd'
@@ -19,6 +19,12 @@ export async function sddRequest<T>(path = '', body?: object): Promise<T> {
     throw new Error('未连接本地 SDD 服务。')
   }
   const result = await response.json()
+  if (response.status === 409 && body && result.detail?.reason === 'workspace_changed' &&
+      typeof result.detail.fingerprint === 'string' && path.includes('/steps/code/')) {
+    if ('confirmed_workspace' in body) throw new Error('工作区又有更新，本次未启动编码。请核对后重试。')
+    if (!window.confirm(result.detail.message)) throw new Error('已取消编码，工作区改动已保留。')
+    return sddRequest<T>(path, { ...body, confirmed_workspace: result.detail.fingerprint })
+  }
   if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : '请检查输入内容。')
   return result
 }
@@ -27,12 +33,16 @@ export function useSdd() {
   const [data, set] = useState<SddSnapshot>()
   const [online, connect] = useState(false)
   const [loading, check] = useState(!portable)
+  const serial = useRef(0)
   const running = data?.runs.filter(r => r.status === 'running').length ?? 0
 
   const refresh = useCallback(async () => {
     if (portable) return
-    try { set(await sddRequest<SddSnapshot>()); connect(true) }
-    catch { connect(false) }
+    const request = ++serial.current
+    try {
+      const snapshot = await sddRequest<SddSnapshot>()
+      if (serial.current === request) { set(snapshot); connect(true) }
+    } catch { if (serial.current === request) connect(false) }
     finally { check(false) }
   }, [])
 
@@ -46,10 +56,22 @@ export function useSdd() {
   useEffect(() => {
     if (!running) return
     const stream = new EventSource(sddApi + '/events')
-    stream.onmessage = message => { set(JSON.parse(message.data)); connect(true) }
-    stream.onerror = () => connect(false)
+    stream.onmessage = message => {
+      const snapshot: SddSnapshot = JSON.parse(message.data)
+      serial.current++
+      set(snapshot)
+      connect(true)
+      if (!snapshot.runs.some(r => r.status === 'running')) stream.close()
+    }
+    stream.onerror = () => { connect(false); void refresh() }
     return () => stream.close()
-  }, [running])
+  }, [running, refresh])
+
+  useEffect(() => {
+    if (portable || online) return
+    const timer = window.setInterval(refresh, 5000)
+    return () => window.clearInterval(timer)
+  }, [online, refresh])
 
   async function create(payload: {
     project: string; requirement: string; task_id: string; base_branch: string; branch: string; git_mode: GitMode
@@ -59,20 +81,23 @@ export function useSdd() {
     location.hash = 'sdd/' + id
   }
 
-  async function runStep(id: string, step: SddStep, body: { accept_assumptions?: boolean; git_mode?: GitMode; branch?: string } = {}) {
-    const detail = await sddRequest<SddRun>(`/${id}/steps/${step}/run`, body)
-    await refresh()
-    return detail
+  async function runStep(run: SddRun, step: SddStep, body: { accept_assumptions?: boolean; git_mode?: GitMode; branch?: string } = {}) {
+    try {
+      return await sddRequest<SddRun>(`/${run.id}/steps/${step}/run`, { ...body, expected_updated: run.updated })
+    } finally { await refresh() }
   }
 
-  async function chatStep(id: string, step: SddStep, mode: ChatMode, message: string) {
-    const res = await sddRequest<SddRevision | { queued: boolean }>(`/${id}/steps/${step}/chat`, { mode, message })
-    if (mode === 'revise') await refresh()
-    return res
+  async function chatStep(run: SddRun, step: SddStep, mode: ChatMode, message: string) {
+    try {
+      return await sddRequest<SddRevision | { queued: boolean }>(`/${run.id}/steps/${step}/chat`,
+        { mode, message, expected_updated: run.updated })
+    } finally { await refresh() }
   }
 
-  async function cancel(id: string) {
-    set(await sddRequest<SddSnapshot>(`/${id}/cancel`, {}))
+  async function cancel(id: string, attempt?: string) {
+    try {
+      await sddRequest<SddSnapshot>(`/${id}/cancel`, { attempt })
+    } finally { await refresh() }
   }
 
   return { data, online, loading, running, refresh, create, runStep, chatStep, cancel }

@@ -7,11 +7,11 @@ import {
 } from './model'
 
 function splitDiffByFile(diff: string): Record<string, string[]> {
-  const map: Record<string, string[]> = {}
+  const map: Record<string, string[]> = Object.create(null)
   let current = ''
   for (const line of diff.split('\n')) {
     if (line.startsWith('diff --git ')) {
-      current = line.split(' b/')[1]?.trim() ?? ''
+      current = line.match(/^diff --git a\/(.+) b\/\1$/)?.[1] ?? line.split(' b/').at(-1) ?? ''
       map[current] = []
       continue
     }

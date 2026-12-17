@@ -110,6 +110,9 @@ export interface StepEnvelope<T> {
   logs: string[]
   error: string
   based_on: Record<string, number>
+  assumptions_spec_v?: number | null
+  pending_revision?: string
+  attempt?: string
   data: T | null
 }
 
@@ -178,9 +181,38 @@ export function blockingQuestions(spec: SpecData | null | undefined) {
   return spec.open_questions.filter(q => q.blocking && !q.resolution.trim())
 }
 
+export function specBlockReason(spec: SpecData | null | undefined) {
+  if (!spec || spec.quality_gate === 'BLOCK') return '需求信息不足'
+  if (!spec.acceptance_criteria.length || spec.acceptance_criteria.some(item => !item.criterion.trim())) return '请补充验收标准'
+  if (blockingQuestions(spec).some(q => !q.default_assumption.trim())) return '请答复阻断问题'
+  return ''
+}
+
 export function nextStep(step: SddStep): SddStep | null {
   const index = STEPS.indexOf(step)
   return index >= 0 && index < STEPS.length - 1 ? STEPS[index + 1] : null
+}
+
+export function stepCurrent(run: SddRun, step: SddStep): boolean {
+  const item = run.steps[step]
+  return item.status === 'done' && !!item.data && !item.error && !item.stale &&
+    STEPS.slice(0, STEPS.indexOf(step)).every(k => item.based_on[k + '_v'] === run.steps[k].version)
+}
+
+export function requiredStep(run: SddRun, target: SddStep): SddStep | undefined {
+  const spec = run.steps.spec
+  for (const step of STEPS.slice(0, STEPS.indexOf(target))) {
+    if (!stepCurrent(run, step)) return step
+    if (step === 'spec') {
+      const questions = blockingQuestions(spec.data)
+      if (specBlockReason(spec.data) ||
+        (questions.length && run.steps.design.assumptions_spec_v !== spec.version)) return 'spec'
+    }
+  }
+}
+
+function dependencies(run: SddRun, step: SddStep) {
+  return Object.fromEntries(STEPS.slice(0, STEPS.indexOf(step)).map(k => [k + '_v', run.steps[k].version]))
 }
 
 export function markDownstreamStale(run: SddRun, step: SddStep): SddRun {
@@ -190,11 +222,13 @@ export function markDownstreamStale(run: SddRun, step: SddStep): SddRun {
   const steps = { ...run.steps }
   for (const later of STEPS.slice(idx + 1)) {
     const entry = steps[later]
-    if (entry.status === 'done') {
+    if (entry.data) {
       steps[later] = { ...entry, stale: true, stale_reason: `${label}已更新至 v${ver}` } as never
     }
   }
-  return { ...run, steps }
+  const updated = { ...run, steps, current_step: step }
+  updated.status = STEPS.every(k => stepCurrent(updated, k)) ? 'completed' : 'waiting'
+  return updated
 }
 
 const cell = (value: string) => value.trim().replaceAll('|', '\\|').replaceAll('\n', '<br>')
@@ -535,7 +569,7 @@ export const sampleRun: SddRun = {
       },
     },
     design: {
-      status: 'done', version: 1, stale: false, stale_reason: '', started: 12000, ended: 28000, stage: '已完成', logs: ['复用检查：g_auiPimcIpcFlag / g_stPimcLock', '收敛 Final Change Points 与状态生命周期', '整理结构化产物'], error: '', based_on: { spec_v: 1 },
+      status: 'done', version: 1, stale: false, stale_reason: '', assumptions_spec_v: 1, started: 12000, ended: 28000, stage: '已完成', logs: ['复用检查：g_auiPimcIpcFlag / g_stPimcLock', '收敛 Final Change Points 与状态生命周期', '整理结构化产物'], error: '', based_on: { spec_v: 1 },
       data: {
         design_goal: '以短锁占位模式在 PimcEnergyExit 前置冲突检查，消除并发重复 IPC 与持锁跨模块死锁风险。',
         reuse: [
@@ -697,6 +731,7 @@ export function applyExampleChat(run: SddRun, step: SddStep, mode: ChatMode, mes
     }
   }
 
+  if (requiredStep(run, step)) return run
   const nextVer = run.steps[step].version + 1
   const next: SddRun = structuredClone(run)
   next.updated = now
@@ -736,11 +771,13 @@ export function applyExampleChat(run: SddRun, step: SddStep, mode: ChatMode, mes
       expected_behavior: '按详设契约安全拦截并保持状态一致。',
       observation: '检查返回码与 g_auiPimcIpcFlag 一致性。',
     })
+    next.steps.dt.data.coverage.find(c => c.ac_id === 'AC-002')?.case_ids.push(id)
     next.steps.dt.data.revision_note = `已新增行为用例 ${id}（v${nextVer}）。`
     next.steps.dt.version = nextVer
     next.steps.dt.stale = false
     next.steps.dt.stale_reason = ''
   }
+  next.steps[step].based_on = dependencies(next, step)
   const answer = next.steps[step].data?.revision_note || `已更新至 v${nextVer}。`
   next.revisions.push({ id: next.revisions.length + 1, step, mode, prompt: clean, answer, version_after: nextVer, at: now })
   return markDownstreamStale(next, step)
@@ -804,14 +841,20 @@ export function stepOutline(run: SddRun, step: SddStep): OutlineItem[] {
   ]
 }
 
-export function refreshExampleStep(run: SddRun, step: SddStep): SddRun {
+export function refreshExampleStep(run: SddRun, step: SddStep, accept = false): SddRun {
+  const required = requiredStep(run, step)
+  const spec = run.steps.spec
+  const approve = accept && step === 'design' && stepCurrent(run, 'spec') && !specBlockReason(spec.data)
+  if (required && !approve) return run
   const next: SddRun = structuredClone(run)
   const target = next.steps[step]
-  target.version = Math.max(1, target.version + (target.stale ? 1 : 0))
+  if (approve) next.steps.design.assumptions_spec_v = spec.version
+  target.based_on = dependencies(run, step)
+  target.version += 1
   target.status = 'done'
+  target.error = ''
   target.stale = false
   target.stale_reason = ''
-  next.current_step = step
   next.updated = Date.now()
-  return next
+  return markDownstreamStale(next, step)
 }

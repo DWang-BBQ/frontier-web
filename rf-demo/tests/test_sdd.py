@@ -1,4 +1,5 @@
 """Offline SDD bridge tests with a real temporary Git repo and mocked Codex CLI."""
+import asyncio
 import json
 import subprocess
 import sys
@@ -219,6 +220,11 @@ class SddBridgeTest(unittest.TestCase):
         snap = self.client.get(API).json()
         self.assertTrue(snap["projects"][PROJECT]["has_feature_dir"])
 
+        # Commit the fixture before the task pins its base.
+        (self.repo / "TRIGGER_OUT_OF_SCOPE").write_text("1", encoding="utf-8")
+        _git(self.repo, "add", "TRIGGER_OUT_OF_SCOPE")
+        _git(self.repo, "commit", "-m", "marker")
+
         # Launch Step 1 (spec)
         res = self.post("", {"project": PROJECT, "requirement": "增加 IPC 冲突检查", "task_id": "REQ-019", "branch": "sdd/req-019-main"})
         self.assertEqual(res.status_code, 200, res.text)
@@ -255,15 +261,10 @@ class SddBridgeTest(unittest.TestCase):
         self.assertIn("共享状态生命周期与并发契约", detail["markdowns"]["design"])
 
         # Dirty main repo blocks Step 3 in repo mode
-        dirty_flag = self.repo / "TRIGGER_OUT_OF_SCOPE"
+        dirty_flag = self.repo / "DIRTY_WORK"
         dirty_flag.write_text("1", encoding="utf-8")
         self.assertEqual(self.post(f"/{uid}/steps/code/run", {}).status_code, 409)
         dirty_flag.unlink()
-
-        # Commit marker so fake codex also creates an out-of-scope untracked file to test scope guard
-        (self.repo / "TRIGGER_OUT_OF_SCOPE").write_text("1", encoding="utf-8")
-        _git(self.repo, "add", "TRIGGER_OUT_OF_SCOPE")
-        _git(self.repo, "commit", "-m", "marker")
 
         # Step 3 (code) creates branch in main repo, leaves working tree uncommitted, detects out-of-scope file
         self.assertEqual(self.post(f"/{uid}/steps/code/run", {}).status_code, 200)
@@ -320,3 +321,82 @@ class SddBridgeTest(unittest.TestCase):
         cur_branch = subprocess.check_output(["git", "branch", "--show-current"], cwd=self.repo, text=True).strip()
         self.assertEqual(cur_branch, "main")
         self.assertIn("conflict check added", detail["diff"])
+
+    def launch_to_design(self):
+        created = self.post("", {"project": PROJECT, "requirement": "验证版本一致性"})
+        self.assertEqual(created.status_code, 200, created.text)
+        uid = created.json()["id"]
+        self.wait()
+        res = self.post(f"/{uid}/steps/design/run", {"accept_assumptions": True})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.wait()
+        return uid
+
+    def test_base_change_never_silently_retargets_branch(self):
+        uid = self.launch_to_design()
+        (self.repo / "new.c").write_text("new baseline\n", encoding="utf-8")
+        _git(self.repo, "add", "new.c")
+        _git(self.repo, "commit", "-m", "advance main")
+        for mode in ("repo", "worktree"):
+            res = self.post(f"/{uid}/steps/code/run", {"git_mode": mode})
+            self.assertEqual(res.status_code, 409)
+            self.assertIn("基线", res.json()["detail"])
+        run = self.client.get(f"{API}/{uid}").json()
+        self.assertFalse(run["git"]["branch_created"])
+        self.assertEqual(subprocess.check_output(["git", "branch", "--show-current"], cwd=self.repo).strip(), b"main")
+
+    def test_manual_changes_or_switched_branch_block_dt(self):
+        uid = self.launch_to_design()
+        self.assertEqual(self.post(f"/{uid}/steps/code/run").status_code, 200)
+        self.wait()
+        before = self.client.get(f"{API}/{uid}").json()
+        self.assertEqual(before["steps"]["design"]["assumptions_spec_v"], 1)
+        _git(self.repo, "switch", "main")
+        self.assertEqual(self.post(f"/{uid}/steps/dt/run").status_code, 409)
+        self.assertEqual(self.post(f"/{uid}/steps/code/chat", {"mode": "revise", "message": "update"}).status_code, 409)
+        _git(self.repo, "switch", before["git"]["branch"])
+        self.assertEqual(self.post(f"/{uid}/steps/dt/run").status_code, 200)
+        self.wait()
+        self.assertEqual(self.client.get(f"{API}/{uid}").json()["status"], "completed")
+        target = self.repo / "src/pimc_exit.c"
+        target.write_text("local change\n", encoding="utf-8")
+        with patch.object(sdd_runner, "run_codex_step") as codex:
+            self.assertEqual(self.post(f"/{uid}/steps/dt/chat", {"mode": "revise", "message": "update"}).status_code, 200)
+            self.wait()
+            codex.assert_not_called()
+        detail = self.client.get(f"{API}/{uid}").json()
+        self.assertEqual(detail["status"], "failed")
+        self.assertTrue(detail["steps"]["code"]["stale"])
+        self.assertEqual(detail["steps"]["dt"]["version"], 1)
+        self.assertEqual(detail["diff"], before["diff"])
+        self.assertEqual(target.read_text(encoding="utf-8"), "local change\n")
+        self.assertEqual(self.post(f"/{uid}/steps/dt/run").status_code, 409)
+        # An acknowledgment applies only to the exact workspace that was shown.
+        url = f"/{uid}/steps/code/run"
+        conflict = self.post(url)
+        self.assertEqual(conflict.status_code, 409)
+        token = conflict.json()["detail"]["fingerprint"]
+        target.write_text("another change\n", encoding="utf-8")
+        again = self.post(url, {"confirmed_workspace": token})
+        self.assertEqual(again.status_code, 409)
+        self.assertEqual(target.read_text(encoding="utf-8"), "another change\n")
+        self.assertEqual(self.post(url, {"confirmed_workspace": again.json()["detail"]["fingerprint"]}).status_code, 200)
+        self.wait()
+        refreshed = self.client.get(f"{API}/{uid}").json()
+        self.assertEqual(refreshed["steps"]["code"]["version"], 2)
+        self.assertIn("another change", refreshed["diff"])
+
+    def test_git_reports_unicode_dotfiles_and_both_sides_of_a_rename(self):
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        moved = "src/新 文件.c"
+        _git(self.repo, "mv", "src/pimc_exit.c", moved)
+        (self.repo / ".config").write_text("local\n", encoding="utf-8")
+        (self.repo / "未跟踪.c").write_text("新增\n", encoding="utf-8")
+        facts, diff = asyncio.run(sdd_runner.collect_git_facts(
+            self.repo, sha, "main", [moved, "config", "未跟踪.c"]))
+        self.assertEqual(set(facts["out_of_scope_files"]), {"src/pimc_exit.c", ".config"})
+        self.assertEqual(len(facts["changed_files"]), 4)
+        self.assertIn(" b/" + moved, diff)
+        self.assertIn("+新增", diff)
+        self.assertFalse(sdd_runner._in_scope("src/pimc_exit.c", []))
+        self.assertFalse(sdd_runner._in_scope("config", ["../config"]))

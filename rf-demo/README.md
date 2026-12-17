@@ -15,7 +15,8 @@
 
 - 后端脚本独立整理在 [bridge/sdd](./bridge/sdd/README.md)（`schema.py` / `runner.py` / `service.py`），复用同一本地服务（`python -m bridge.service`）与 `review.local.json` 的 `projects` 配置（仅需 `repo_path`，可选 `base_branch` 与 `feature_dir`，默认自动探测仓库内 `docs/feature` 特性知识库）。
 - Step 1 / 2 / 4 使用 `codex exec --sandbox read-only` 产出受 Schema 约束的结构化 `sdd.json` 并确定性渲染对应 Markdown；Step 3 默认在主仓库校验工作区干净后 `git checkout -b`（不自动 commit，也支持可选 `worktree` 模式），再执行 `codex exec --sandbox workspace-write` 并由后端直出真实 `changes.diff` 与 Scope Guard 范围核验。
-- 数据保存在本机 `.sdd/` 目录，离线测试可运行 `npm test` 与 `python -m unittest discover -s tests -p test_sdd.py`。
+- 数据保存在本机 `.sdd/` 目录。版本校验与失败恢复规则见[更新日志](../CHANGELOG.md)和[运行与恢复](./bridge/sdd/README.md#运行与恢复)。
+- 离线测试可运行 `npm test` 与 `python -m unittest discover -s tests -p "test_sdd*.py"`。
 
 ## Review 只读检视
 

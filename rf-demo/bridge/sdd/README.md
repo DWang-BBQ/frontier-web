@@ -8,12 +8,27 @@
 | --- | --- |
 | [schema.py](./schema.py) | 4 步严格 JSON Schema（`sdd.v1`）、数据归一化、确定性 Markdown 渲染器（`需求规格.md` / `详细设计.md` / `变更摘要.md` / `DT用例.md`）与 Codex 角色 Prompt（含内部自检清单、问题空间/解空间边界、共享状态生命周期与防死锁契约 `state_contracts`）。 |
 | [runner.py](./runner.py) | 仓库 `docs/feature/` 特性知识库索引、Git 基线与分支创建（默认主仓干净校验 + `git checkout -b` 不自动 commit，可选 `git worktree` 隔离）、真实 `changes.diff` 与 `scope_guard` 越界核验、以及 `codex exec --output-schema --json` 流式执行与进程树清理。 |
-| [service.py](./service.py) | SQLite 状态持久化（`.sdd/`）、SSE 进度流（`/api/sdd/events`）、阻断性 `Open Questions` 软门禁、单步 `Ask`（追问）与 `Revise`（修订并自动标示下游 `stale`）及白名单产物下载。 |
+| [service.py](./service.py) | SQLite 状态持久化（`.sdd/`）、SSE 进度流（`/api/sdd/events`）、版本与工作区校验、单步 `Ask`（追问）与 `Revise`（修订）及白名单产物下载。 |
+
+## 运行与恢复
+
+本地桥接服务使用**单进程**运行。每个任务同一时间只接受一次执行、修订或追问。代码和 DT 步骤还会独占对应的 Git 工作区。多进程或多个服务实例之间不共享这些锁。
+
+| 遇到的情况 | 处理方式 |
+| --- | --- |
+| 需求规格提示 `BLOCK`、验收标准缺失或阻断问题没有默认假设 | 先修订规格。规格满足上述要求且阻断问题都有默认假设时，可在进入详设前明确接受，确认仅对当前规格版本有效。 |
+| 规格或详设已更新 | 从最早过期的步骤开始同步。旧产物可以查阅，后续步骤会校验所有上游版本。 |
+| 创建分支前基线已移动，或开发分支、HEAD 与记录不符 | 核对任务创建时的提交和当前工作区。需要沿用新基线时请新建任务。 |
+| 编码后又改过文件 | DT 在生成前后核对实际差异。请先检查本地修改，再更新代码步骤。重新编码的确认仅对当次检查的工作区内容有效。 |
+| 执行失败、停止或服务重启 | 保留上次成功版本，核对现场后重试。失败的修订可通过「重新编辑修订」恢复原文。服务不会自动回滚分支和文件。 |
+| 收到 HTTP 409 | 检查返回的具体原因。若页面已过期，刷新获取最新任务状态后再操作。 |
+
+`scope_guard` 在编码后标记超出详设范围的变更，请人工复核。需要隔离主工作区时可选择 `worktree`。DT 步骤校验用例和验收标准的引用关系，实际测试仍需另行执行。
 
 ## 验证命令
 
 在 `rf-demo` 目录下运行离线集成测试（临时真实 Git 仓库 + 模拟 Codex CLI）：
 
 ```sh
-python -m unittest discover -s tests -p test_sdd.py -v
+python -m unittest discover -s tests -p "test_sdd*.py" -v
 ```

@@ -31,7 +31,7 @@ interface Props {
   error: string
   demo: boolean
   onClearScope: () => void
-  onSend: (mode: ChatMode, message: string) => void
+  onSend: (mode: ChatMode, message: string) => Promise<boolean>
   onClose: () => void
   copy: (value: string, msg?: string) => void
 }
@@ -66,12 +66,13 @@ export function AgentDrawer({
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  function submit(text: string) {
+  async function submit(text: string) {
     const value = text.trim()
     if (busy || !value) return
     const finalMsg = scope && !value.includes(scope) ? `[${scope}] ${value}` : value
-    onSend(mode, finalMsg)
-    setDraft('')
+    if (await onSend(mode, finalMsg)) {
+      setDrafts(prev => prev[mode] === text ? { ...prev, [mode]: '' } : prev)
+    }
     inputRef.current?.focus({ preventScroll: true })
   }
 

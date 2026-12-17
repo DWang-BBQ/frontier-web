@@ -10,7 +10,7 @@ import { saveFile } from '../reports'
 import { useClock } from '../useClock'
 import {
   QUALITY_LABELS, RUN_STATES, STEPS, STEP_META, applyExampleChat, blockingQuestions, nextStep,
-  refreshExampleStep, renderMarkdown, sampleRun, stepOutline,
+  refreshExampleStep, renderMarkdown, requiredStep, sampleRun, specBlockReason, stepCurrent, stepOutline,
   type ChatMode, type GitMode, type SddRun, type SddRunSummary, type SddStep,
 } from './model'
 import { loadExampleSdd, portable, resetExampleSdd, saveExampleSdd, sddApi, sddRequest, type SddService } from './api'
@@ -204,9 +204,11 @@ function stepStatus(run: SddRun, step: SddStep): { tone: 'ok' | 'warn' | 'bad' |
   if (!entry.data) return { tone: 'warn', title: '待启动', lead: `等待 ${STEP_META[step].agent} 生成 ${STEP_META[step].file}。` }
   if (step === 'spec') {
     const d = run.steps.spec.data!
+    const reason = specBlockReason(d)
+    if (reason) return { tone: 'bad', title: reason, lead: d.quality_summary }
     const pending = blockingQuestions(d).length
     return {
-      tone: d.quality_gate === 'BLOCK' ? 'bad' : pending || d.quality_gate === 'CLARIFY' ? 'warn' : 'ok',
+      tone: pending || d.quality_gate === 'CLARIFY' ? 'warn' : 'ok',
       title: pending ? `${pending} 项待确认` : QUALITY_LABELS[d.quality_gate],
       lead: d.quality_summary,
     }
@@ -259,24 +261,37 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   const [modeDraft, setModeDraft] = useState<GitMode>(() => demo ? loadExampleSdd().git.mode : 'repo')
   const canvasRef = useRef<HTMLDivElement>(null)
 
+  const initialized = useRef(false)
+  const [loadError, setLoadError] = useState('')
   const summaryUpdated = s.data?.runs.find(r => r.id === id)?.updated
 
   const reload = useCallback(async () => {
     if (!id || demo) return
     try {
       const detail = await sddRequest<SddRun>('/' + id)
-      setRun(detail)
-      setBranchDraft(prev => prev || detail.git.branch)
-      setModeDraft(detail.git.mode)
+      setLoadError('')
+      setRun(prev => prev && prev.updated > detail.updated ? prev : detail)
+      if (!initialized.current) {
+        initialized.current = true
+        setActiveStep(detail.current_step)
+        setBranchDraft(detail.git.branch)
+        setModeDraft(detail.git.mode)
+      }
     } catch (err) {
-      setActionError((err as Error).message)
+      setLoadError((err as Error).message)
     }
   }, [id, demo])
 
   useEffect(() => {
     if (!id || demo) return
     queueMicrotask(() => void reload())
-  }, [id, demo, summaryUpdated, reload])
+  }, [id, demo, summaryUpdated, reload, s.online])
+
+  useEffect(() => {
+    if (!loadError || !s.online) return
+    const timer = window.setInterval(reload, 5000)
+    return () => window.clearInterval(timer)
+  }, [loadError, reload, s.online])
 
   // Keep only one toolbar popover open. Close it on outside click or Escape.
   useEffect(() => {
@@ -321,7 +336,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   if (!run) {
     return <div className="sdd sdd-entry">
       <a href="#sdd" className="sdd-ghost"><ArrowLeft size={15}/>全部 SDD</a>
-      <p className="sdd-hint">{actionError || (s.loading ? '正在读取 SDD 记录…' : !s.online ? '请连接本机 SDD 服务。' : '找不到这次 SDD 运行。')}</p>
+      <p className="sdd-hint">{loadError || (s.loading ? '正在读取 SDD 记录…' : !s.online ? '请连接本机 SDD 服务。' : '找不到这次 SDD 运行。')}</p>
     </div>
   }
 
@@ -330,6 +345,9 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   const next = nextStep(activeStep)
   const blockers = activeStep === 'spec' ? blockingQuestions(run.steps.spec.data) : []
   const anyRunning = STEPS.some(k => run.steps[k].status === 'running')
+  const busy = anyRunning || chatBusy || actionBusy
+  const upstream = requiredStep(run, activeStep)
+  const specBlocked = activeStep === 'spec' && !!specBlockReason(run.steps.spec.data)
   const stepTurns = run.revisions.filter(r => r.step === activeStep)
   const outline = stepOutline(run, activeStep)
   const activeAnchor = outline.some(o => o.id === focusSec) ? focusSec : (outline[0]?.id ?? '')
@@ -382,7 +400,13 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   }
 
   async function triggerStep(target: SddStep, opts: { accept_assumptions?: boolean } = {}, branchConfirmed = false) {
-    if (!run || anyRunning || actionBusy) return
+    if (!run || busy) return
+    const needed = requiredStep(run, target)
+    if (needed && !(target === 'design' && needed === 'spec' && opts.accept_assumptions && !specBlocked)) {
+      switchStep(needed)
+      setActionError('请先处理「' + STEP_META[needed].label + '」，然后再继续。')
+      return
+    }
     if (target === 'code' && !run.git.branch_created && !demo && !branchConfirmed) {
       setConfirmKind('branch')
       canvasRef.current?.scrollTo({ top: 0 })
@@ -390,7 +414,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
     }
     setActionError(''); setConfirmKind('')
     if (demo) {
-      updateDemo(refreshExampleStep(run, target))
+      updateDemo(refreshExampleStep(run, target, opts.accept_assumptions))
       switchStep(target)
       return
     }
@@ -399,8 +423,8 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
       const body = target === 'code' && !run.git.branch_created
         ? { git_mode: modeDraft, branch: branchDraft.trim() || run.git.branch }
         : opts
-      const updated = await s.runStep(run.id, target, body)
-      setRun(updated)
+      const updated = await s.runStep(run, target, body)
+      setRun(prev => prev && prev.updated > updated.updated ? prev : updated)
       switchStep(target)
     } catch (err) {
       setActionError((err as Error).message)
@@ -410,19 +434,24 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   }
 
   async function sendChat(mode: ChatMode, message: string) {
-    if (!run) return
-    setChatError('')
-    setReviseTarget(prev => ({ ...prev, scope: '', prefill: '' }))
-    if (demo) {
-      updateDemo(applyExampleChat(run, activeStep, mode, message))
-      return
+    if (!run || busy) return false
+    if (mode === 'revise' && upstream) {
+      setChatError('请先处理「' + STEP_META[upstream].label + '」，再修订本步。')
+      return false
     }
+    setChatError('')
     setChatBusy(true)
     try {
-      await s.chatStep(run.id, activeStep, mode, message)
-      await reload()
+      if (demo) updateDemo(applyExampleChat(run, activeStep, mode, message))
+      else {
+        await s.chatStep(run, activeStep, mode, message)
+        await reload()
+      }
+      setReviseTarget(prev => ({ ...prev, scope: '', prefill: '' }))
+      return true
     } catch (err) {
       setChatError((err as Error).message)
+      return false
     } finally {
       setChatBusy(false)
     }
@@ -435,12 +464,17 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   const spec = run.steps.spec.data
   const hasDocument = current.data && current.status !== 'running'
   const showDrawer = drawerOpen && !!current.data
-  const stepError = current.status === 'failed' || current.error
-  const statusTitle = current.stale ? '需同步' : stepError ? '执行异常' : stat.title
+  const stepError = current.status === 'failed' || current.status === 'cancelled' || !!current.error
+  const outdated = !!hasDocument && !stepError && !stepCurrent(run, activeStep)
+  const statusTitle = current.status === 'cancelled' ? '已停止' : stepError ? '执行异常' : outdated ? '需同步' : stat.title
   const secondaryAction = blockers.length > 0 || current.stale || stepError || stat.tone === 'bad'
 
   function continueFromHere() {
-    if (!next) return
+    if (!next || busy) return
+    if (specBlocked) {
+      openScopedRevise('', '补充需求信息：')
+      return
+    }
     if (blockers.length) {
       setRawMd(false)
       setConfirmKind('assumptions')
@@ -483,7 +517,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
                     setRawMd(!rawMd)
                     canvasRef.current?.scrollTo({ top: 0 })
                   }}><BookOpenText size={15}/>{rawMd ? '返回排版' : '查看 Markdown'}</button>}
-                  {current.data && <button type="button" disabled={anyRunning || actionBusy} onClick={() => triggerStep(activeStep)}>
+                  {current.data && <button type="button" disabled={busy} onClick={() => triggerStep(activeStep)}>
                     <RefreshCw size={14}/>重跑本阶段
                   </button>}
                   {demo && <button type="button" onClick={() => {
@@ -533,13 +567,21 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
               </details>}
             </div>
             <article className="sdd-document" key={activeStep + '-' + current.version}>
-              {stepError && <p className="sdd-error" role="alert"><CircleAlert size={16}/>{current.error || stat.lead}</p>}
+              {stepError && <p className="sdd-error" role="alert"><CircleAlert size={16}/>{current.error || '已停止，可重新启动本步。'}</p>}
+              {loadError && <p role="alert" className="sdd-error">{loadError}</p>}
               {actionError && <p role="alert" className="sdd-error"><CircleAlert size={14}/>{actionError}</p>}
 
-              {current.stale && current.status === 'done' && <div className="sdd-inline-confirm warn">
+              {upstream && !anyRunning ? <div className="sdd-inline-confirm warn">
+                <div className="sdd-inline-row">
+                  <span>请先处理「{STEP_META[upstream].label}」，再继续本步。</span>
+                  <button type="button" className="sdd-cta-sm" onClick={() => switchStep(upstream)}>
+                    前往{STEP_META[upstream].label}<ArrowRight size={12}/>
+                  </button>
+                </div>
+              </div> : outdated && <div className="sdd-inline-confirm warn">
                 <div className="sdd-inline-row" style={{ justifyContent: 'space-between' }}>
-                  <span>{current.stale_reason || '上游产物已更新'}，建议重新生成本步以保持一致。</span>
-                  <button type="button" className="sdd-cta-sm" disabled={anyRunning || actionBusy} onClick={() => triggerStep(activeStep)}>
+                  <span>{current.stale_reason || '上游产物已更新'}，请重新生成本步。</span>
+                  <button type="button" className="sdd-cta-sm" disabled={busy} onClick={() => triggerStep(activeStep)}>
                     <RefreshCw size={12}/>同步本步
                   </button>
                 </div>
@@ -557,7 +599,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
                 </div>
                 <div className="sdd-inline-row">
                   <button type="button" className="sdd-ghost" onClick={() => setConfirmKind('')}>取消</button>
-                  <button type="button" className="sdd-cta-sm" disabled={actionBusy} onClick={() => triggerStep('code', {}, true)}>
+                  <button type="button" className="sdd-cta-sm" disabled={busy} onClick={() => triggerStep('code', {}, true)}>
                     创建分支并编码<ArrowRight size={12}/>
                   </button>
                 </div>
@@ -571,7 +613,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
               </div>}
 
               {current.status === 'running'
-                ? <StepProgress run={run} step={activeStep} online={s.online} onCancel={() => s.cancel(run.id)}/>
+                ? <StepProgress key={current.attempt} run={run} step={activeStep} online={s.online} onCancel={() => s.cancel(run.id, current.attempt)}/>
                 : current.data
                   ? <StepContent run={run} step={activeStep} raw={rawMd} spotlight={spotlight}
                       onAcceptAssumptions={confirmKind === 'assumptions' ? () => triggerStep('design', { accept_assumptions: true }) : undefined}
@@ -579,7 +621,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
                   : <div className="sdd-progress">
                     <h2>{meta.title}</h2>
                     <p>由 {meta.agent}（Codex）生成 {meta.file}。</p>
-                    {confirmKind !== 'branch' && <button type="button" className="sdd-cta" style={{ marginTop: 18 }} disabled={anyRunning || actionBusy}
+                    {!upstream && confirmKind !== 'branch' && <button type="button" className="sdd-cta" style={{ marginTop: 18 }} disabled={busy}
                       onClick={() => triggerStep(activeStep)}>
                       启动 {meta.agent}<ArrowRight size={14}/>
                     </button>}
@@ -600,9 +642,14 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
               {statusTitle}
             </span>
             {confirmKind === 'assumptions' ? <button type="button" className="sdd-cta secondary" onClick={() => setConfirmKind('')}>取消</button>
+            : upstream || outdated ? null
+            : stepError && current.pending_revision ? <button type="button" className="sdd-cta" disabled={busy}
+              onClick={() => openScopedRevise('', current.pending_revision)}>重新编辑修订</button>
+            : stepError ? <button type="button" className="sdd-cta" disabled={busy} onClick={() => triggerStep(activeStep)}>重试本步</button>
+            : current.status === 'running' ? null
             : next ? <button type="button" className={'sdd-cta' + (secondaryAction ? ' secondary' : '')}
-              disabled={anyRunning || actionBusy || !!confirmKind} onClick={continueFromHere}>
-              {nextLabel}
+              disabled={busy || !!confirmKind} onClick={continueFromHere}>
+              {specBlocked ? '补充需求' : nextLabel}
               {actionBusy ? <LoaderCircle size={14} className="sdd-spin"/> : <ArrowRight size={15}/>}
             </button> : <a className="sdd-cta" href="#review">前往 Code Review<ArrowUpRight size={14}/></a>}
           </div>
@@ -611,7 +658,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
       {showDrawer && <AgentDrawer key={activeStep + '-' + reviseTarget.seq}
         run={run} step={activeStep} turns={stepTurns}
         scope={reviseTarget.scope} prefill={reviseTarget.prefill}
-        busy={chatBusy || current.status === 'running'} error={chatError} demo={demo}
+        busy={busy} error={chatError} demo={demo}
         onClearScope={() => setReviseTarget(prev => ({ ...prev, scope: '' }))}
         onSend={sendChat} onClose={() => setDrawerOpen(false)} copy={copy}/>}
     </div>

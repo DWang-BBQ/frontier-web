@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  STEPS, applyExampleChat, blockingQuestions, nextStep, refreshExampleStep, renderMarkdown, sampleRun, stepOutline,
+  STEPS, applyExampleChat, blockingQuestions, nextStep, refreshExampleStep, renderMarkdown, requiredStep, sampleRun, stepCurrent, stepOutline,
 } from '../src/sdd/model.ts'
 
 test('SDD defines the exact 4-step pipeline and detects unresolved blocking questions', () => {
@@ -74,4 +74,41 @@ test('Deterministic Markdown renderer produces clean 4-step documents in enginee
   assert.match(dtMd, /DT-001/)
   assert.match(dtMd, /修改前行为/)
   assert.match(dtMd, /预期行为（修改后）/)
+})
+
+test('SDD requires a fresh dependency chain even for revise or an old browser snapshot', () => {
+  const revised = applyExampleChat(sampleRun, 'spec', 'revise', '返回错误码')
+  assert.equal(revised.status, 'waiting')
+  assert.equal(requiredStep(revised, 'dt'), 'design')
+  assert.equal(refreshExampleStep(revised, 'dt'), revised)
+  assert.equal(applyExampleChat(revised, 'code', 'revise', '越过详设'), revised)
+  revised.steps.design.stale = false
+  assert.equal(stepCurrent(revised, 'design'), false)
+  const design = refreshExampleStep(revised, 'design')
+  assert.deepEqual(design.steps.design.based_on, { spec_v: 2 })
+  assert.equal(requiredStep(design, 'dt'), 'code')
+  const code = refreshExampleStep(design, 'code')
+  assert.equal(requiredStep(code, 'dt'), undefined)
+  const dt = refreshExampleStep(code, 'dt')
+  assert.equal(dt.status, 'completed')
+  assert.deepEqual(dt.steps.dt.based_on, { spec_v: 2, design_v: 2, code_v: 2 })
+})
+
+test('SDD decisions are bound to one spec version and BLOCK cannot be bypassed', () => {
+  const spec = refreshExampleStep(sampleRun, 'spec')
+  assert.equal(requiredStep(spec, 'design'), 'spec')
+  assert.equal(refreshExampleStep(spec, 'design'), spec)
+  const design = refreshExampleStep(spec, 'design', true)
+  assert.equal(design.steps.design.assumptions_spec_v, spec.steps.spec.version)
+  assert.equal(requiredStep(design, 'code'), undefined)
+  spec.steps.spec.data.quality_gate = 'BLOCK'
+  assert.equal(refreshExampleStep(spec, 'design', true), spec)
+})
+
+test('SDD cannot accept defaults in place of missing acceptance criteria', () => {
+  const spec = structuredClone(sampleRun)
+  spec.steps.spec.data.acceptance_criteria[0].criterion = '   '
+  assert.equal(requiredStep(spec, 'dt'), 'spec')
+  spec.steps.spec.data.acceptance_criteria = []
+  assert.equal(refreshExampleStep(spec, 'design', true), spec)
 })
