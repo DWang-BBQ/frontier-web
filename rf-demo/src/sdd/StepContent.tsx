@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowRight, ArrowUpRight, ChevronDown, MessageCircleQuestion, PenLine } from 'lucide-react'
 import {
   CP_STATUS_LABELS, DFX_LABELS, DT_KIND_LABELS, EVIDENCE_LABELS,
-  STATE_KIND_LABELS, renderMarkdown, requiredStep, stepCurrent,
+  STATE_KIND_LABELS, renderMarkdown, requiredStep, shouldFoldRequirement, stepCurrent,
   type CodeData, type DesignData, type DtData, type SddRun, type SddStep, type SpecData,
 } from './model'
 
@@ -67,6 +67,7 @@ function SpecView({ data, rawReq, files, changes, spotlight, onTrace, onRevise, 
     .sort((a, b) => Number(b.blocking) - Number(a.blocking))
   const answered = data.open_questions.filter(q => q.resolution.trim())
   const [all, showAll] = useState(false)
+  const [rawOpen, setRawOpen] = useState(() => !shouldFoldRequirement(rawReq, files))
   return <>
     {!!pending.length && <section id="sec-oq" className="sdd-sec sdd-questions">
       {(all || onAcceptAssumptions ? pending : pending.slice(0, 1)).map(q =>
@@ -109,8 +110,8 @@ function SpecView({ data, rawReq, files, changes, spotlight, onTrace, onRevise, 
         <ArrowRight size={20}/>
         <div><h3>预期行为</h3><p>{data.problem.expected}</p></div>
       </div>
-      <details id="sec-raw" className="sdd-fold sdd-origin">
-        <summary>查看原始需求{!!files?.length && ' · ' + files.length + ' 个附件'}<ChevronDown size={14}/></summary>
+      <details id="sec-raw" className="sdd-fold sdd-origin" open={rawOpen} onToggle={e => setRawOpen(e.currentTarget.open)}>
+        <summary>{rawOpen ? '原始需求' : '查看原始需求'}{!!files?.length && ' · ' + files.length + ' 个附件'}<ChevronDown size={14}/></summary>
         <div className="sdd-quote">{rawReq}</div>
         {data.problem.delta && <p>关键变化　{data.problem.delta}</p>}
         {!!pending.length && data.quality_summary && <p>规格评估　{data.quality_summary}</p>}

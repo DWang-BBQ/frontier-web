@@ -208,6 +208,12 @@ export function blockingQuestions(spec: SpecData | null | undefined) {
   return spec.open_questions.filter(q => q.blocking && !q.resolution.trim())
 }
 
+export function shouldFoldRequirement(raw: string, files?: SddRun['requirement_files']): boolean {
+  if (files?.length) return true
+  const text = raw.trim()
+  return text.includes('【需求附件 · ') || Array.from(text).length > 320 || text.split('\n').length > 5
+}
+
 export function specBlockReason(spec: SpecData | null | undefined) {
   if (!spec || spec.quality_gate === 'BLOCK') return '需求信息不足'
   if (!spec.acceptance_criteria.length || spec.acceptance_criteria.some(item => !item.criterion.trim())) return '请补充验收标准'

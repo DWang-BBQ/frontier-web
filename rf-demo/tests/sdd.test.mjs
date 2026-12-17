@@ -6,10 +6,10 @@ import { createServer as createVite } from 'vite'
 import config from '../vite.config.ts'
 import { addAttachments, requirementLength } from '../src/sdd/attachments.ts'
 import {
-  STEPS, applyExampleChat, currentReview, needsReview, reviewExample, blockingQuestions, nextStep, refreshExampleStep, renderMarkdown, requiredStep, sampleRun, stepCurrent, stepOutline,
+  STEPS, applyExampleChat, currentReview, needsReview, reviewExample, blockingQuestions, nextStep, refreshExampleStep, renderMarkdown, requiredStep, sampleRun, shouldFoldRequirement, stepCurrent, stepOutline,
 } from '../src/sdd/model.ts'
 
-test('Vite forwards SDD status, file-only submissions and progress with the original origin', async t => {
+test('Vite forwards SDD and Review bridge routes in dev and preview with original origin', async t => {
   async function listen(handler) {
     const server = createServer(handler).listen(0, '127.0.0.1')
     t.after(() => new Promise(resolve => server.close(resolve)))
@@ -23,8 +23,12 @@ test('Vite forwards SDD status, file-only submissions and progress with the orig
     res.end(JSON.stringify({ path: req.url, host: req.headers.host, origin: req.headers.origin,
       header: req.headers['x-frontier'], body }))
   })
+  assert.deepEqual(Object.keys(config.preview.proxy), Object.keys(config.server.proxy))
   const proxy = Object.fromEntries(Object.entries(config.server.proxy).map(([key, options]) => {
-    if (!new RegExp(key).test('/api/sdd')) return [key, options]
+    const matcher = new RegExp(key)
+    if (!matcher.test('/api/sdd')) return [key, options]
+    assert.ok(matcher.test('/api/reviews'))
+    assert.ok(!matcher.test('/api/sdd-other'))
     assert.equal(options.target, 'http://127.0.0.1:8765')
     assert.equal(options.bypass({socket:{remoteAddress:'192.0.2.1'}}), false)
     return [key, {...options, target}]
@@ -33,7 +37,7 @@ test('Vite forwards SDD status, file-only submissions and progress with the orig
     optimizeDeps:{ noDiscovery:true } })
   t.after(() => vite.close())
   const origin = await listen(vite.middlewares)
-  for (const path of ['/api/sdd', '/api/sdd/events']) {
+  for (const path of ['/api/sdd', '/api/sdd/events', '/api/reviews', '/api/reviews/events']) {
     assert.equal((await (await fetch(origin + path)).json()).path, path)
   }
   const body = JSON.stringify({requirement:'', attachments:[{name:'需求.md', text:'仅附件拆解'}]})
@@ -97,6 +101,15 @@ test('Reading view puts unresolved questions first and keeps answered decisions 
   const answered = applyExampleChat(sampleRun, 'spec', 'revise', '返回 ERR_IPC_CONFLICT')
   assert.deepEqual(outline(answered), ['sec-answers', 'sec-delta', 'sec-raw', 'sec-domains', 'sec-ac', 'sec-scope'])
   assert.equal(stepOutline(sampleRun, 'spec')[0].alert, true)
+})
+
+test('Short plain requirements stay expanded while long or attached requirements fold by default', () => {
+  assert.equal(shouldFoldRequirement(sampleRun.raw_requirement), false)
+  assert.equal(shouldFoldRequirement('行1\n行2\n行3\n行4\n行5'), false)
+  assert.equal(shouldFoldRequirement('行1\n行2\n行3\n行4\n行5\n行6'), true)
+  assert.equal(shouldFoldRequirement('长'.repeat(321)), true)
+  assert.equal(shouldFoldRequirement('简短说明', [{ name: 'spec.md', chars: 20 }]), true)
+  assert.equal(shouldFoldRequirement('【需求附件 · spec.md】\n短正文'), true)
 })
 
 test('Revising an upstream step closes blockers, bumps version, and marks downstream steps stale', () => {

@@ -336,7 +336,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   const [rawMd, setRawMd] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [focusSec, setFocusSec] = useState('')
-  const [spotlight, setSpotlight] = useState('')
+  const [spotlight, setSpotlight] = useState({ seq: 0, id: '' })
   const [reviseTarget, setReviseTarget] = useState({ seq: 0, scope: '', prefill: '' })
   const [chatBusy, setChatBusy] = useState(false)
   const [chatError, setChatError] = useState('')
@@ -405,7 +405,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
     const scroller = canvasRef.current
     if (!scroller || rawMd) return
     const onScroll = () => {
-      const nodes = scroller.querySelectorAll<HTMLElement>('.sdd-sec[id]')
+      const nodes = scroller.querySelectorAll<HTMLElement>('.sdd-sec[id], .sdd-origin[id]')
       let hit = nodes[0]?.id ?? ''
       const top = scroller.getBoundingClientRect().top + 110
       for (const el of nodes) {
@@ -455,7 +455,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
     setRawMd(false)
     setActionError('')
     setConfirmKind('')
-    setSpotlight('')
+    setSpotlight(prev => prev.id ? { seq: prev.seq + 1, id: '' } : prev)
     setFocusSec('')
     canvasRef.current?.scrollTo({ top: 0, behavior: 'instant' })
   }
@@ -471,8 +471,13 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   }
 
   function handleTrace(targetStep: SddStep, itemId: string) {
-    switchStep(targetStep)
-    setSpotlight(itemId)
+    if (targetStep !== activeStep) {
+      switchStep(targetStep)
+    } else {
+      setRawMd(false)
+      setConfirmKind('')
+    }
+    setSpotlight(prev => ({ seq: prev.seq + 1, id: itemId }))
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         canvasRef.current?.querySelector<HTMLElement>('#item-' + CSS.escape(itemId))?.scrollIntoView({ block: 'center' })
@@ -734,7 +739,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
               {current.status === 'running'
                 ? <StepProgress key={current.attempt} run={run} step={activeStep} online={s.online} onCancel={() => s.cancel(run.id, current.attempt)}/>
                 : current.data
-                  ? <StepContent key={spotlight} run={run} step={activeStep} raw={rawMd} spotlight={spotlight}
+                  ? <StepContent key={spotlight.seq} run={run} step={activeStep} raw={rawMd} spotlight={spotlight.id}
                       onAcceptAssumptions={confirmKind === 'assumptions' ? () => triggerStep('design', { accept_assumptions: true }) : undefined}
                       onRevise={openScopedRevise} onTrace={handleTrace}/>
                   : <div className="sdd-progress">

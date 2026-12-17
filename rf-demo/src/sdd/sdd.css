@@ -262,6 +262,7 @@
 .sdd-before-after h3:before {content:'';height:7px;width:7px;background:#a6a69f;border-radius:50%}
 .sdd-before-after>div:last-child h3 {color:#2f7051}
 .sdd-before-after>div:last-child h3:before {background:#448c68}
+.sdd-fold.sdd-origin {margin-top:20px}
 .sdd-origin .sdd-quote {margin:12px 0 8px}
 .sdd-origin p {margin:8px 0;font-size:14px;line-height:1.8;color:var(--soft)}
 /* Confirmation and status */
