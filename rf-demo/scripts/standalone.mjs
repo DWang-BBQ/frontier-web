@@ -25,7 +25,7 @@ if (page.includes('/assets/') || /<script [^>]*src=/.test(page) || /url\([^)]*\.
   throw new Error('Unbundled assets detected')
 writeFileSync(resolve(dist, 'Frontier-RF.html'), page)
 // Direct offline entries. The main demo still opens on Home.
-for (const [tool, route] of [['Review', 'review/example'], ['SDD', 'sdd/example'], ['SDD-Entry', 'sdd']]) {
+for (const [tool, route] of [['Review', 'review/example'], ['SDD', 'sdd/example'], ['SDD-Entry', 'sdd'], ['DT', 'dt/example'], ['Graphify', 'graphify/example']]) {
   writeFileSync(resolve(dist, `Frontier-${tool}.html`), page.replace('</head>',
     `<script>if (!location.hash) history.replaceState(null, "", "#${route}")</script></head>`))
 }

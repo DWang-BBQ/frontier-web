@@ -14,14 +14,14 @@ const localBridge: ProxyOptions = {
 }
 
 const proxy = {
-  '^/api/(?:sdd|reviews)(?:[/?]|$)': localBridge,
+  '^/api/(?:sdd|reviews|graphify)(?:[/?]|$)': localBridge,
 }
 
 // https://vite.dev/config/
 export default defineConfig({
   devtools: false,
   server: {
-    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/review.local.json', '**/.review/**', '**/.sdd/**', '**/.venv/**'] },
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/review.local.json', '**/.review/**', '**/.sdd/**', '**/.graphify/**', '**/.venv/**'] },
     proxy,
   },
   preview: { proxy },
