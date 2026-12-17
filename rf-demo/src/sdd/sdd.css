@@ -72,7 +72,7 @@
 }
 .sdd-form:focus-within,.sdd-composer:focus-within {border-color:#b4b4aa;box-shadow:0 8px 26px #2b270e0c}
 .sdd-form textarea {
-  width:100%;resize:none;min-height:74px;max-height:220px;
+  width:100%;resize:none;min-height:74px;max-height:220px;field-sizing:content;
   font:400 17px/1.7 var(--font-ui);color:var(--ink);
   outline:none!important;background:transparent;padding:3px 8px 18px;
 }
@@ -195,6 +195,32 @@
 
 /* Decisions and before/after reading */
 .sdd-sec {padding:30px 0;border-bottom:1px solid var(--line);min-width:0}
+.sdd-review.sdd-sec {padding:20px 0}
+.sdd-review-bar,.sdd-review-note>div {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.sdd-review-bar h2 {font-size:15px;font-weight:570}
+.sdd-review-bar>small {font-size:12px;color:var(--muted);margin-right:auto}
+.sdd-review-bar>span {font-size:13px;color:var(--accent)}
+.sdd-review-bar>span[data-decision=PASS] {color:#297052}
+.sdd-review-bar>.sdd-ghost:last-child {padding:6px 12px;border:1px solid #dcdcd4;border-radius:16px;color:var(--ink)}
+.sdd-review>p {font-size:13.5px;line-height:1.75;color:var(--soft);margin-top:5px}
+.sdd-review>p[role=alert] {color:var(--accent)}
+.sdd-review>p>svg {margin-right:7px;vertical-align:middle}
+.sdd-review-note {padding-left:16px;border-left:2px solid var(--ember);margin:18px 0 0}
+.sdd-review-note strong {font-size:13px;font-weight:540;color:var(--accent)}
+.sdd-review-note .sdd-revise-btn {margin-left:auto;color:var(--ink)}
+.sdd-review-note p {font-size:14px;line-height:1.75;margin-top:5px}
+.sdd-review-note p+p,.sdd-design-row p {color:var(--soft)}
+.sdd-review .sdd-kv,.sdd-design-row+.sdd-design-row {margin-top:12px}
+.sdd-design-row p {font-size:13px}
+#sec-domains .sdd-trace-links {max-width:152px;justify-content:flex-end}
+#sec-algorithms h3 {font-size:15px;font-weight:550}
+#sec-algorithms pre {margin:12px 0;white-space:pre-wrap}
+@container sdd-reader (max-width:687px) {
+  .sdd-review-bar {gap:6px}
+  .sdd-review-bar>small {order:1;flex-basis:100%}
+  .sdd-review-bar>.sdd-ghost:first-of-type {margin-left:auto}
+  #sec-domains .sdd-trace-links {grid-column:2;max-width:none;justify-content:start}
+}
 .sdd-sec:last-child {border-bottom:none}
 .sdd-sec-head {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:17px}
 .sdd-sec-mark {font-size:18px;font-weight:600;line-height:1.45;letter-spacing:-.012em;color:var(--ink)}
@@ -326,6 +352,10 @@
 
 /* Traceability links (clickable AC-001 / CP-001 cross-step jumps) */
 .sdd-trace-links {display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sdd-follow {gap:12px}
+.sdd-item-row .sdd-follow:not(:empty) {display:flex;margin-top:7px}
+.sdd-follow:empty {display:none}
+.sdd-follow .sdd-ref-link {gap:2px;font:450 12px var(--font-mono);text-decoration:none;color:var(--muted)}
 .sdd-ref-link {
   font-size:13px;font-weight:460;color:var(--soft);
   text-decoration:underline;text-underline-offset:3px;text-decoration-color:#cfcec6;
@@ -420,7 +450,7 @@
 }
 .sdd-composer textarea {
   width:100%;resize:none;font:400 14px/1.7 var(--font-ui);padding:0 2px;
-  color:var(--ink);background:transparent;outline:none!important;min-height:52px;max-height:130px
+  color:var(--ink);background:transparent;outline:none!important;min-height:52px;max-height:150px;field-sizing:content
 }
 .sdd-composer-bar {display:flex;align-items:center;justify-content:space-between;margin-top:9px}
 .sdd-mode-pair {display:inline-flex;align-items:center;background:var(--wash);border-radius:24px;padding:3px}

@@ -43,6 +43,9 @@ if "spec" in schema_name:
     resolved = "【本轮修订指令】" in prompt
     payload = {
         "title": "PIMC 节能退出增加 IPC 冲突检查",
+        "depth": "standard",
+        "domain_requirements": [{"id": "DR-001", "title": "冲突保护", "requirement": "同通道不重复下发", "ac_ids": ["AC-001"]}],
+        "feasibility": "可复用现有通道状态位",
         "quality_gate": "PASS" if resolved else "CLARIFY",
         "quality_summary": "已闭环待澄清问题" if resolved else "有 1 个阻断问题",
         "targets": ["8211"],
@@ -77,6 +80,9 @@ elif "design" in schema_name:
     revised = "【本轮修订指令】" in prompt
     payload = {
         "design_goal": "以短锁占位方式前置 IPC 冲突检查",
+        "architecture": [{"module": "pimc", "responsibility": "检查冲突", "interface": "PimcEnergyExit(ch)"}],
+        "data_structures": [{"name": "flag", "fields": "BUSY / IDLE", "lifetime": "请求至 ACK"}],
+        "algorithms": [],
         "reuse": [{"mechanism": "g_auiPimcIpcFlag", "location": "src/pimc_exit.c", "usage": "复用标志位"}],
         "solution": {"selected": "短锁占位检查", "rationale": "改动收口且不持锁发 IPC", "alternatives": []},
         "flow": {"current": "PimcEnergyExit -> XhacSendIpc", "target": "PimcEnergyExit -> [短锁占位] -> 解锁 -> XhacSendIpc"},
@@ -91,7 +97,6 @@ elif "design" in schema_name:
                 "change": "短锁内检测冲突并置位，解锁后发 IPC，失败回滚",
                 "exception": "失败回滚 IDLE",
                 "compatibility": "仅 8211 生效",
-                "registers": "不直接写硬件 IPC 触发寄存器",
             }
         ],
         "state_contracts": [
@@ -117,6 +122,17 @@ elif "design" in schema_name:
         "test_plan": [{"cp_id": "CP-001", "ac_ids": ["AC-001"], "scenarios": ["冲突拦截"], "observation": "返回码与标志位"}],
         "risks": ["已按修订补充超时清理说明"] if revised else [],
         "revision_note": "补充超时清理风险说明" if revised else "",
+    }
+elif "review" in schema_name:
+    assert sandbox == "read-only"
+    assert "独立设计检视员" in prompt and "DR-001" in prompt and "CP-001" in prompt
+    fixed = "已按修订补充超时清理说明" in prompt
+    payload = {
+        "summary": "覆盖完整" if fixed else "还需核对超时恢复",
+        "checks": {"requirements": "AC-001 有对应设计", "algorithm": "未改变数值计算",
+                   "engineering": "发送在锁外", "verification": "检查超时分支"},
+        "findings": [] if fixed else [{"area": "verification", "severity": "blocker", "ac_id": "AC-001",
+                                       "cp_id": "CP-001", "evidence": "缺少超时恢复测试", "action": "验证超时状态清理"}],
     }
 elif "code" in schema_name:
     assert sandbox == "workspace-write"
@@ -344,6 +360,37 @@ class SddBridgeTest(unittest.TestCase):
         run = self.client.get(f"{API}/{uid}").json()
         self.assertFalse(run["git"]["branch_created"])
         self.assertEqual(subprocess.check_output(["git", "branch", "--show-current"], cwd=self.repo).strip(), b"main")
+
+    def test_independent_design_review_and_revision(self):
+        uid = self.launch_to_design()
+        def detail():
+            return self.client.get(f"{API}/{uid}").json()
+        def review():
+            version = detail()["updated"]
+            self.assertEqual(self.post(f"/{uid}/design-review", {"expected_updated": version}).status_code, 200)
+            self.wait()
+            self.assertEqual(self.post(f"/{uid}/design-review", {"expected_updated": version}).status_code, 409)
+            return detail()["design_review"]
+
+        original = detail()
+        self.assertIn("DR-001", original["markdowns"]["spec"])
+        self.assertIn("模块与数据结构", original["markdowns"]["design"])
+        self.assertEqual(review()["data"]["decision"], "REWORK")
+        self.assertEqual(detail()["steps"], original["steps"])
+        self.assertEqual(self.post(f"/{uid}/steps/code/run").status_code, 409)
+        self.assertFalse(detail()["git"]["branch_created"])
+        self.assertEqual(self.post(f"/{uid}/steps/design/chat", {"mode": "revise", "message": "补充超时验证"}).status_code, 200)
+        self.wait()
+        self.assertEqual(self.post(f"/{uid}/steps/code/run").status_code, 409)
+        checked = review()
+        self.assertEqual(checked["based_on"], {"design_v": 2, "spec_v": 1})
+        self.assertEqual(checked["data"]["decision"], "PASS")
+        self.assertEqual(self.post(f"/{uid}/steps/code/run").status_code, 200)
+        self.wait()
+        self.assertEqual(detail()["steps"]["code"]["status"], "done")
+        self.assertEqual(self.post(f"/{uid}/steps/design/run").status_code, 200)
+        self.wait()
+        self.assertEqual(self.post(f"/{uid}/steps/code/chat", {"mode": "revise", "message": "update"}).status_code, 409)
 
     def test_manual_changes_or_switched_branch_block_dt(self):
         uid = self.launch_to_design()

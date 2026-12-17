@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { sampleRun, type ChatMode, type GitMode, type SddRevision, type SddRun, type SddSnapshot, type SddStep } from './model'
+import { sampleRun, type ChatMode, type Depth, type GitMode, type SddRevision, type SddRun, type SddSnapshot, type SddStep } from './model'
 
 export const sddApi = '/api/sdd'
 export const portable = location.protocol === 'file:'
@@ -74,7 +74,7 @@ export function useSdd() {
   }, [online, refresh])
 
   async function create(payload: {
-    project: string; requirement: string; task_id: string; base_branch: string; branch: string; git_mode: GitMode
+    project: string; requirement: string; task_id: string; base_branch: string; branch: string; git_mode: GitMode; depth: Depth
   }) {
     const { id } = await sddRequest<{ id: string }>('', payload)
     await refresh()
@@ -100,7 +100,13 @@ export function useSdd() {
     } finally { await refresh() }
   }
 
-  return { data, online, loading, running, refresh, create, runStep, chatStep, cancel }
+  async function reviewDesign(run: SddRun) {
+    try {
+      return await sddRequest<SddRun>(`/${run.id}/design-review`, { expected_updated: run.updated })
+    } finally { await refresh() }
+  }
+
+  return { data, online, loading, running, refresh, create, runStep, chatStep, cancel, reviewDesign }
 }
 
 export type SddService = ReturnType<typeof useSdd>
@@ -112,7 +118,20 @@ export function loadExampleSdd(): SddRun {
     const raw = localStorage.getItem(EXAMPLE_KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as SddRun
-      if (parsed?.schema_version === 'sdd.v1' && parsed.steps?.spec?.data) return parsed
+      if (parsed?.schema_version === 'sdd.v1' && parsed.steps?.spec?.data) {
+        // Preserve saved demo revisions while filling in chapters added since the first example.
+        const spec = parsed.steps.spec.data
+        const design = parsed.steps.design.data
+        if (!spec.depth && design && sampleRun.steps.spec.data && sampleRun.steps.design.data) {
+          const seed = structuredClone(sampleRun.steps)
+          const {depth, domain_requirements, feasibility} = seed.spec.data!
+          const {architecture, data_structures, test_plan} = seed.design.data!
+          Object.assign(spec, {depth, domain_requirements, feasibility})
+          Object.assign(design, {architecture, data_structures, algorithms: []})
+          design.test_plan.push(...test_plan.filter(t => !design.test_plan.some(existing => existing.cp_id === t.cp_id)))
+        }
+        return parsed
+      }
     }
   } catch { /* fallback to seed */ }
   return structuredClone(sampleRun)

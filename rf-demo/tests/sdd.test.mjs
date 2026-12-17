@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  STEPS, applyExampleChat, blockingQuestions, nextStep, refreshExampleStep, renderMarkdown, requiredStep, sampleRun, stepCurrent, stepOutline,
+  STEPS, applyExampleChat, currentReview, needsReview, reviewExample, blockingQuestions, nextStep, refreshExampleStep, renderMarkdown, requiredStep, sampleRun, stepCurrent, stepOutline,
 } from '../src/sdd/model.ts'
 
 test('SDD defines the exact 4-step pipeline and detects unresolved blocking questions', () => {
@@ -25,9 +25,9 @@ test('Ask mode keeps step versions and downstream freshness untouched', () => {
 
 test('Reading view puts unresolved questions first and keeps answered decisions accessible', () => {
   const outline = run => stepOutline(run, 'spec').map(item => item.id)
-  assert.deepEqual(outline(sampleRun), ['sec-oq', 'sec-delta', 'sec-raw', 'sec-ac', 'sec-scope'])
+  assert.deepEqual(outline(sampleRun), ['sec-oq', 'sec-delta', 'sec-raw', 'sec-domains', 'sec-ac', 'sec-scope'])
   const answered = applyExampleChat(sampleRun, 'spec', 'revise', '返回 ERR_IPC_CONFLICT')
-  assert.deepEqual(outline(answered), ['sec-answers', 'sec-delta', 'sec-raw', 'sec-ac', 'sec-scope'])
+  assert.deepEqual(outline(answered), ['sec-answers', 'sec-delta', 'sec-raw', 'sec-domains', 'sec-ac', 'sec-scope'])
   assert.equal(stepOutline(sampleRun, 'spec')[0].alert, true)
 })
 
@@ -111,4 +111,43 @@ test('SDD cannot accept defaults in place of missing acceptance criteria', () =>
   assert.equal(requiredStep(spec, 'dt'), 'spec')
   spec.steps.spec.data.acceptance_criteria = []
   assert.equal(refreshExampleStep(spec, 'design', true), spec)
+})
+
+test('Design review is opt-in, follows both versions and never edits the design', () => {
+  assert.equal(needsReview(sampleRun), false)
+  const blocked = reviewExample(sampleRun)
+  assert.equal(currentReview(blocked).data.decision, 'REWORK')
+  assert.equal(requiredStep(blocked, 'code'), 'design')
+  assert.equal(requiredStep(blocked, 'dt'), 'design')
+  assert.deepEqual(blocked.steps, sampleRun.steps)
+  const revised = applyExampleChat(blocked, 'design', 'revise', 'AC-002 补充超时后重试')
+  assert.equal(currentReview(revised), undefined)
+  assert.equal(needsReview(revised), true)
+  const checked = reviewExample(revised)
+  assert.equal(currentReview(checked).data.decision, 'PASS')
+  assert.equal(requiredStep(checked, 'code'), undefined)
+  assert.equal(requiredStep(checked, 'dt'), 'code')
+  assert.equal(checked.steps.design.version, 2)
+  const synced = refreshExampleStep(refreshExampleStep(checked, 'code'), 'dt')
+  const dt = synced.steps.dt.data
+  const timeout = dt.cases.find(c => c.title === 'ACK 超时后重试')
+  assert.ok(dt.coverage.some(c => c.ac_id === 'AC-002' && c.covered && c.case_ids.includes(timeout.id)))
+  assert.equal(refreshExampleStep(synced, 'dt').steps.dt.data.cases.length, dt.cases.length)
+  const asked = applyExampleChat(checked, 'design', 'ask', '为什么？')
+  assert.equal(needsReview(asked), false)
+  assert.equal(needsReview(applyExampleChat(asked, 'spec', 'revise', '改动规格')), true)
+  assert.equal(needsReview(applyExampleChat(asked, 'design', 'revise', '调整设计')), true)
+})
+
+test('Design chapters follow the actual change and do not assert unverified DFX results', () => {
+  const run = structuredClone(sampleRun)
+  assert.match(renderMarkdown(run, 'spec'), /DR-001/)
+  const sections = () => stepOutline(run, 'design').map(x => x.id)
+  assert.ok(sections().includes('sec-architecture'))
+  assert.ok(!sections().includes('sec-algorithms'))
+  run.steps.design.data.algorithms = [{name:'均值', formula:'ceil(sum/N)', parameters:'N 为窗口长度', precision:'Q14 向上取整', boundaries:'N > 0'}]
+  assert.ok(sections().includes('sec-algorithms'))
+  const md = renderMarkdown(run, 'design')
+  assert.match(md, /Q14 向上取整/)
+  assert.doesNotMatch(md, /寄存器|自检无新增风险/)
 })

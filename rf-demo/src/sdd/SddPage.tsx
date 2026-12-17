@@ -9,12 +9,14 @@ import type { WorkbenchTask } from '../data'
 import { saveFile } from '../reports'
 import { useClock } from '../useClock'
 import {
-  QUALITY_LABELS, RUN_STATES, STEPS, STEP_META, applyExampleChat, blockingQuestions, nextStep,
+  DEPTH, QUALITY_LABELS, RUN_STATES, STEPS, STEP_META, applyExampleChat, blockingQuestions, nextStep,
+  needsReview, reviewExample, type Depth,
   refreshExampleStep, renderMarkdown, requiredStep, sampleRun, specBlockReason, stepCurrent, stepOutline,
   type ChatMode, type GitMode, type SddRun, type SddRunSummary, type SddStep,
 } from './model'
 import { loadExampleSdd, portable, resetExampleSdd, saveExampleSdd, sddApi, sddRequest, type SddService } from './api'
 import { StepContent } from './StepContent'
+import { DesignReviewPanel } from './DesignReview'
 import { AgentDrawer } from './AgentDrawer'
 import { SddTrace } from './SddTrace'
 import './sdd.css'
@@ -47,6 +49,8 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
   const [requirement, setRequirement] = useState(initialTaskObj ? `${initialTaskObj.title}\n${initialTaskObj.spec}` : '')
   const [baseBranch, setBaseBranch] = useState('')
   const [gitMode, setGitMode] = useState<GitMode>('repo')
+  const [depth, setDepth] = useState<Depth>('auto')
+  const fileInput = useRef<HTMLInputElement>(null)
   const [showOpts, setShowOpts] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -60,9 +64,28 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
     : !s.data?.git ? '本机服务找不到 git。'
     : !s.data?.codex ? '本机服务找不到 codex CLI。' : ''
 
+  async function importRequirement(file?: File) {
+    if (!file || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      if (file.size > 256000) throw new Error('请导入不超过 64,000 字的需求文档。')
+      const content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+      if (!content.trim() || content.includes('\0')) throw new Error('请导入有内容的 Markdown 或纯文本文件。')
+      const combined = [requirement, content].filter(Boolean).join('\n\n')
+      if (Array.from(combined.trim()).length > 64000) throw new Error('合并后超过 64,000 字，已保留原输入。')
+      setRequirement(combined)
+    } catch (err) {
+      setError(err instanceof TypeError ? '请使用 UTF-8 编码的文本文件。' : (err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (!requirement.trim() || !project || blocked || busy) return
+    if (Array.from(requirement.trim()).length > 64000) return setError('需求文档超过 64,000 字，请精简后提交。')
     setBusy(true); setError('')
     try {
       await s.create({
@@ -72,6 +95,7 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
         base_branch: baseBranch.trim(),
         branch: '',
         git_mode: gitMode,
+        depth,
       })
     } catch (err) {
       setError((err as Error).message)
@@ -90,10 +114,17 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
     </header>
 
     <form onSubmit={submit} className="sdd-form">
-      <textarea aria-label="需求描述" value={requirement}
+      <textarea aria-label="需求描述" value={requirement} readOnly={busy}
         onChange={e => { setRequirement(e.target.value); setError('') }}
         placeholder="粘贴 AR，或描述你希望改变的行为…"/>
       <div className="sdd-form-tools">
+        <input type="file" accept=".md,.markdown,.txt" ref={fileInput} hidden onChange={e => {
+          void importRequirement(e.target.files?.[0])
+          e.target.value = ''
+        }}/>
+        <button type="button" className="sdd-select" disabled={busy} onClick={() => fileInput.current?.click()} title="追加 Markdown 或纯文本需求">
+          <FileText size={14}/>导入 MD
+        </button>
         <label className="sdd-select">
           <img src="/frontier.svg" alt=""/>
           {project || '选择项目'}
@@ -107,7 +138,7 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
         <label className="sdd-select">
           {ticket || '关联工单'}
           <ChevronDown size={13}/>
-          <select aria-label="关联工单" value={ticket} onChange={e => {
+          <select aria-label="关联工单" value={ticket} disabled={busy} onChange={e => {
             const id = e.target.value
             setTicket(id)
             const picked = tasks.find(t => t.id === id)
@@ -115,6 +146,14 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
           }}>
             <option value="">不关联工单</option>
             {tasks.map(t => <option key={t.id} value={t.id}>{t.id} · {t.title}</option>)}
+          </select>
+        </label>
+
+        <label className="sdd-select">
+          {depth === 'auto' ? '自动深度' : DEPTH[depth] + '设计'}
+          <ChevronDown size={13}/>
+          <select aria-label="设计深度" value={depth} onChange={e => setDepth(e.target.value as Depth)}>
+            {Object.entries(DEPTH).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
 
@@ -215,6 +254,9 @@ function stepStatus(run: SddRun, step: SddStep): { tone: 'ok' | 'warn' | 'bad' |
   }
   if (step === 'design') {
     const d = run.steps.design.data!
+    if (run.design_review?.status === 'running') return { tone: 'live', title: '检视中', lead: run.design_review.stage }
+    if (needsReview(run)) return { tone: 'warn', title: '待处理', lead: '需通过当前版本的设计检视才能继续编码。' }
+    if (run.design_review) return { tone: 'ok', title: '检视通过', lead: d.design_goal }
     return { tone: 'ok', title: `${d.final_cps.length} 个修改点`, lead: d.design_goal }
   }
   if (step === 'code') {
@@ -246,7 +288,8 @@ interface PageProps {
 export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   const demo = id === 'example'
   const [run, setRun] = useState<SddRun | null>(() => demo ? loadExampleSdd() : null)
-  const [activeStep, setActiveStep] = useState<SddStep>('spec')
+  const [activeStep, setActiveStep] = useState<SddStep>(() =>
+    demo && run?.design_review && run.current_step === 'design' ? 'design' : 'spec')
   const [rawMd, setRawMd] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [focusSec, setFocusSec] = useState('')
@@ -344,7 +387,8 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   const current = run.steps[activeStep]
   const next = nextStep(activeStep)
   const blockers = activeStep === 'spec' ? blockingQuestions(run.steps.spec.data) : []
-  const anyRunning = STEPS.some(k => run.steps[k].status === 'running')
+  const reviewing = run.design_review?.status === 'running'
+  const anyRunning = reviewing || STEPS.some(k => run.steps[k].status === 'running')
   const busy = anyRunning || chatBusy || actionBusy
   const upstream = requiredStep(run, activeStep)
   const specBlocked = activeStep === 'spec' && !!specBlockReason(run.steps.spec.data)
@@ -397,6 +441,32 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
     setConfirmKind('')
     setReviseTarget(prev => ({ seq: prev.seq + 1, scope, prefill }))
     setDrawerOpen(true)
+  }
+
+  async function startReview() {
+    if (!run || busy) return
+    setConfirmKind('')
+    setActionError('')
+    if (demo) return updateDemo(reviewExample(run))
+    setActionBusy(true)
+    try {
+      const detail = await s.reviewDesign(run)
+      setRun(prev => prev && prev.updated > detail.updated ? prev : detail)
+    } catch (err) {
+      setActionError((err as Error).message)
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  async function stopReview() {
+    if (!run || !reviewing || demo) return
+    setActionError('')
+    try {
+      await s.cancel(run.id, run.design_review?.attempt)
+    } catch (err) {
+      setActionError((err as Error).message)
+    }
   }
 
   async function triggerStep(target: SddStep, opts: { accept_assumptions?: boolean } = {}, branchConfirmed = false) {
@@ -531,6 +601,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
               <div className="sdd-meta">
                 <span><GitBranch size={14}/>{run.project}</span>
                 {!!spec?.targets.length && <span>{spec.targets.join(' / ')}</span>}
+                {spec?.depth && <span>{DEPTH[spec.depth]}设计</span>}
                 {run.git.branch_created && activeStep === 'code' && <button type="button" onClick={() => copy(run.git.branch, '已复制分支名')}>
                   <code>{run.git.branch}</code><Copy size={13}/>
                 </button>}
@@ -543,13 +614,14 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
                   const entry = run.steps[k]
                   const ready = idx === 0 || run.steps[STEPS[idx - 1]].status === 'done'
                   const Icon = stepIcons[k]
-                  const state = entry.status === 'running' ? '正在执行'
+                  const state = k === 'design' && reviewing ? '正在检视'
+                    : entry.status === 'running' ? '正在执行'
                     : entry.error || entry.status === 'failed' ? '执行异常'
                     : entry.stale ? '需同步' : entry.status === 'done' ? '已生成' : '待启动'
                   return <button key={k} type="button" aria-pressed={activeStep === k}
                     title={STEP_META[k].label + ' · ' + state} disabled={!ready && entry.status === 'pending'}
                     onClick={() => switchStep(k)}>
-                    {entry.status === 'running' ? <LoaderCircle className="sdd-spin" size={17}/> : <Icon size={17}/>}
+                    {entry.status === 'running' || (k === 'design' && reviewing) ? <LoaderCircle className="sdd-spin" size={17}/> : <Icon size={17}/>}
                     {STEP_META[k].label}
                     {(entry.stale || entry.error || entry.status === 'failed') && <i className="sdd-step-dot" aria-label={state}/>}
                   </button>
@@ -587,7 +659,11 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
                 </div>
               </div>}
 
-              {confirmKind === 'branch' && !run.git.branch_created && <div className="sdd-inline-confirm">
+              {activeStep === 'design' && !rawMd && !upstream && stepCurrent(run, 'design') &&
+                <DesignReviewPanel run={run} busy={busy} start={startReview} stop={stopReview}
+                  onTrace={handleTrace} onRevise={openScopedRevise}/>}
+
+              {confirmKind === 'branch' && !run.git.branch_created && !needsReview(run) && <div className="sdd-inline-confirm">
                 <strong>{modeDraft === 'worktree' ? '在独立工作区创建分支' : '在主仓库创建并切换分支'}</strong>
                 <div className="sdd-inline-row">
                   <GitBranch size={14}/>
@@ -615,7 +691,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
               {current.status === 'running'
                 ? <StepProgress key={current.attempt} run={run} step={activeStep} online={s.online} onCancel={() => s.cancel(run.id, current.attempt)}/>
                 : current.data
-                  ? <StepContent run={run} step={activeStep} raw={rawMd} spotlight={spotlight}
+                  ? <StepContent key={spotlight} run={run} step={activeStep} raw={rawMd} spotlight={spotlight}
                       onAcceptAssumptions={confirmKind === 'assumptions' ? () => triggerStep('design', { accept_assumptions: true }) : undefined}
                       onRevise={openScopedRevise} onTrace={handleTrace}/>
                   : <div className="sdd-progress">
@@ -647,6 +723,9 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
               onClick={() => openScopedRevise('', current.pending_revision)}>重新编辑修订</button>
             : stepError ? <button type="button" className="sdd-cta" disabled={busy} onClick={() => triggerStep(activeStep)}>重试本步</button>
             : current.status === 'running' ? null
+            : activeStep === 'design' && needsReview(run) ? <button type="button" className="sdd-cta secondary" onClick={() => jumpToSection('sec-review')}>
+              查看设计检视<ArrowRight size={15}/>
+            </button>
             : next ? <button type="button" className={'sdd-cta' + (secondaryAction ? ' secondary' : '')}
               disabled={busy || !!confirmKind} onClick={continueFromHere}>
               {specBlocked ? '补充需求' : nextLabel}

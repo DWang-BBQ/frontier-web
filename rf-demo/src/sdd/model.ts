@@ -22,7 +22,26 @@ export const RUN_STATES: Record<RunStatus, string> = {
 
 export const QUALITY_LABELS = { PASS: '通过', CLARIFY: '需澄清', BLOCK: '信息不足' } as const
 export const EVIDENCE_LABELS = { verified_code: '源码已核实', pre_doc: '特性文档推断', unverified: '待核实' } as const
-export const STATE_KIND_LABELS = { shared_state: '共享状态', fsm: '状态机', lock: '锁 / 临界区', register: '硬件寄存器' } as const
+export const STATE_KIND_LABELS = { shared_state: '共享状态', fsm: '状态机', lock: '锁 / 临界区' } as const
+export const DEPTH = { auto: '自动判断', light: '轻量', standard: '标准', full: '完整' } as const
+export const REVIEW_AREAS = { requirements: '需求覆盖', algorithm: '算法与精度', engineering: '工程约束', verification: '验证策略' } as const
+export type Depth = keyof typeof DEPTH
+export interface DesignReview {
+  status: 'running' | 'done' | 'failed' | 'cancelled'
+  based_on: { spec_v: number; design_v: number }
+  attempt: string
+  stage: string
+  error: string
+  data: {
+    decision: 'PASS' | 'REWORK'
+    summary: string
+    checks: Record<keyof typeof REVIEW_AREAS, string>
+    findings: {
+      area: keyof typeof REVIEW_AREAS; severity: 'blocker' | 'suggestion'
+      ac_id: string; cp_id: string; evidence: string; action: string
+    }[]
+  } | null
+}
 export const DFX_LABELS = {
   reliability: '可靠性', concurrency: '并发与死锁', realtime: '实时性', compatibility: '兼容性', observability: '可观测性',
 } as const
@@ -34,6 +53,9 @@ export interface OpenQuestion {
 }
 export interface SpecData {
   title: string
+  depth?: Exclude<Depth, 'auto'>
+  domain_requirements?: { id: string; title: string; requirement: string; ac_ids: string[] }[]
+  feasibility?: string
   quality_gate: keyof typeof QUALITY_LABELS
   quality_summary: string
   targets: string[]
@@ -57,10 +79,13 @@ export interface StateContract {
 }
 export interface FinalCp {
   id: string; from_ccp: string[]; ac_ids: string[]; module: string; file: string; symbol: string
-  change: string; exception: string; compatibility: string; registers: string
+  change: string; exception: string; compatibility: string
 }
 export interface DesignData {
   design_goal: string
+  architecture?: { module: string; responsibility: string; interface: string }[]
+  data_structures?: { name: string; fields: string; lifetime: string }[]
+  algorithms?: { name: string; formula: string; parameters: string; precision: string; boundaries: string }[]
   reuse: { mechanism: string; location: string; usage: string }[]
   solution: { selected: string; rationale: string; alternatives: { name: string; rejected_reason: string }[] }
   flow: { current: string; target: string }
@@ -128,6 +153,7 @@ export interface SddRevision {
 
 export interface SddRun {
   schema_version: 'sdd.v1'
+  design_review?: DesignReview
   id: string
   project: string
   profile: string
@@ -199,10 +225,23 @@ export function stepCurrent(run: SddRun, step: SddStep): boolean {
     STEPS.slice(0, STEPS.indexOf(step)).every(k => item.based_on[k + '_v'] === run.steps[k].version)
 }
 
+export function currentReview(run: SddRun) {
+  const review = run.design_review
+  return review && review.based_on.spec_v === run.steps.spec.version &&
+    review.based_on.design_v === run.steps.design.version && stepCurrent(run, 'spec') && stepCurrent(run, 'design')
+    ? review : undefined
+}
+
+export function needsReview(run: SddRun) {
+  const current = currentReview(run)
+  return !!run.design_review && (current?.status !== 'done' || current.data?.decision !== 'PASS')
+}
+
 export function requiredStep(run: SddRun, target: SddStep): SddStep | undefined {
   const spec = run.steps.spec
   for (const step of STEPS.slice(0, STEPS.indexOf(target))) {
     if (!stepCurrent(run, step)) return step
+    if (step === 'design' && needsReview(run)) return 'design'
     if (step === 'spec') {
       const questions = blockingQuestions(spec.data)
       if (specBlockReason(spec.data) ||
@@ -227,7 +266,7 @@ export function markDownstreamStale(run: SddRun, step: SddStep): SddRun {
     }
   }
   const updated = { ...run, steps, current_step: step }
-  updated.status = STEPS.every(k => stepCurrent(updated, k)) ? 'completed' : 'waiting'
+  updated.status = !needsReview(updated) && STEPS.every(k => stepCurrent(updated, k)) ? 'completed' : 'waiting'
   return updated
 }
 
@@ -251,6 +290,14 @@ export function renderMarkdown(run: SddRun, step: SddStep): string {
       '## 1. 原始需求（只读留存）', '', '> ' + run.raw_requirement.replaceAll('\n', '\n> '), '',
     ]
     let sec = 2
+    if (data.domain_requirements?.length) {
+      lines.push(`## ${sec++}. 领域需求`, '')
+      for (const dr of data.domain_requirements) {
+        lines.push(`### ${dr.id} · ${dr.title}`, dr.requirement, '', '关联验收项　' + dr.ac_ids.join('、'), '')
+      }
+    }
+    if (data.depth) lines.push('**设计深度**　' + DEPTH[data.depth], '')
+    if (data.feasibility) lines.push('**可行性分析**　' + data.feasibility, '')
     if (data.open_questions.length) {
       lines.push(`## ${sec}. 待澄清问题（Open Questions）`, '')
       for (const q of data.open_questions) {
@@ -328,6 +375,17 @@ export function renderMarkdown(run: SddRun, step: SddStep): string {
       '**修改后（Target Flow）**', '```text', data.flow.target, '```', '',
     )
     let sec = 3
+    if (data.architecture?.length || data.data_structures?.length) {
+      lines.push(`## ${sec++}. 模块与数据结构`, '')
+      for (const m of data.architecture ?? []) lines.push(`- **${m.module}**　${m.responsibility}　${m.interface}`)
+      for (const d of data.data_structures ?? []) lines.push(`- **${d.name}**　${d.fields}　${d.lifetime}`)
+      lines.push('')
+    }
+    if (data.algorithms?.length) {
+      lines.push(`## ${sec++}. 核心算法`, '')
+      for (const a of data.algorithms) lines.push(`### ${a.name}`, '', '```text', a.formula, '```', '',
+        '- 参数与单位　' + a.parameters, '- 精度与取整　' + a.precision, '- 边界与异常　' + a.boundaries, '')
+    }
     if (data.state_contracts.length) {
       lines.push(
         `## ${sec}. 共享状态生命周期与并发契约`, '',
@@ -358,7 +416,6 @@ export function renderMarkdown(run: SddRun, step: SddStep): string {
       for (const c of data.final_cps) {
         const loc = c.symbol ? `\`${c.file} :: ${c.symbol}\`` : `\`${c.file}\``
         lines.push(`### ${c.id} · ${loc}`, `- **改动细节**：${c.change}`)
-        if (c.registers) lines.push(`- **寄存器 / 配置**：${c.registers}`)
         if (c.exception) lines.push(`- **异常与回退**：${c.exception}`)
         if (c.compatibility) lines.push(`- **芯片 / 平台兼容**：${c.compatibility}`)
         lines.push('')
@@ -374,13 +431,9 @@ export function renderMarkdown(run: SddRun, step: SddStep): string {
       lines.push('- **不变量（必须保持）**：', ...data.scope_guard.invariants.map(x => `  - ${x}`))
     }
     lines.push('')
-    const touched = new Set(data.dfx.map(d => d.aspect))
-    const unaffected = (Object.keys(DFX_LABELS) as (keyof typeof DFX_LABELS)[]).filter(k => !touched.has(k)).map(k => DFX_LABELS[k])
     if (data.dfx.length) {
-      lines.push(unaffected.length ? `### 实质 DFX 影响（其余维度：${unaffected.join(' / ')}已自检无新增风险）` : '### 实质 DFX 影响')
+      lines.push('### 实质 DFX 影响')
       for (const d of data.dfx) lines.push(`- **${DFX_LABELS[d.aspect]}**：${d.impact} → ${d.mitigation}`)
-    } else {
-      lines.push('- **DFX 自检**：可靠性 / 并发 / 实时性 / 兼容性 / 可观测性均已核查，无新增风险。')
     }
     lines.push('')
     if (data.test_plan.length) {
@@ -531,6 +584,12 @@ export const sampleRun: SddRun = {
       status: 'done', version: 1, stale: false, stale_reason: '', started: 0, ended: 12000, stage: '已完成', logs: ['读取 docs/feature 索引', '核实 PimcEnergyExit 源码', '整理结构化产物'], error: '', based_on: {},
       data: {
         title: 'PIMC 节能退出增加 IPC 冲突状态检查',
+        depth: 'standard',
+        domain_requirements: [
+          { id: 'DR-001', title: '同通道互斥', requirement: '同一通道只能有一次节能退出请求在途，冲突时保留原请求。', ac_ids: ['AC-001'] },
+          { id: 'DR-002', title: '故障恢复与兼容', requirement: '失败后允许重试，正常发送和 6229 路径保持原行为。', ac_ids: ['AC-002', 'AC-003'] },
+        ],
+        feasibility: '可复用通道忙标志和现有锁。需核对 ACK 超时后的清理与重试时序。',
         quality_gate: 'CLARIFY',
         quality_summary: '主场景与平台范围清晰，存在 1 个异常返回码约定待确认（已附默认假设）。',
         targets: ['8211（生效）', '6229（保持不变）'],
@@ -572,6 +631,12 @@ export const sampleRun: SddRun = {
       status: 'done', version: 1, stale: false, stale_reason: '', assumptions_spec_v: 1, started: 12000, ended: 28000, stage: '已完成', logs: ['复用检查：g_auiPimcIpcFlag / g_stPimcLock', '收敛 Final Change Points 与状态生命周期', '整理结构化产物'], error: '', based_on: { spec_v: 1 },
       data: {
         design_goal: '以短锁占位模式在 PimcEnergyExit 前置冲突检查，消除并发重复 IPC 与持锁跨模块死锁风险。',
+        architecture: [
+          { module: 'pimc', responsibility: '检查通道、短锁占位并处理失败回滚。', interface: 'PimcEnergyExit(ch)' },
+          { module: 'xhac', responsibility: '投递退出请求并回传 ACK，沿用原接口。', interface: 'XhacSendIpc(ch, EXIT)' },
+        ],
+        data_structures: [{ name: 'g_auiPimcIpcFlag[ch]', fields: '每通道 IDLE / BUSY', lifetime: '模块初始化至复位，单次占位保持至 ACK、失败或超时。' }],
+        algorithms: [],
         reuse: [
           { mechanism: 'g_auiPimcIpcFlag / OmPimcIpcConflictCheck', location: 'src/fm/pimc/pimc_ipc.c', usage: '复用既有通道忙状态位与冲突判定函数，不新增全局数组' },
           { mechanism: 'g_stPimcLock', location: 'src/fm/pimc/pimc_exit.c', usage: '复用通道状态自旋锁保护检查与置位短临界区' },
@@ -594,13 +659,12 @@ export const sampleRun: SddRun = {
             change: '在 8211 分支加短锁调用 OmPimcIpcConflictCheck，冲突时递增计数并解锁返回 ERR_IPC_CONFLICT；无冲突置位 BUSY 后先解锁再调用 XhacSendIpc，若同步失败则加锁清回 IDLE。',
             exception: '非法通道号维持入口直接返回 ERR_PARAM；冲突分支严禁改动原 BUSY 标志位。',
             compatibility: '使用既有 CHIP_8211 宏隔离，6229 编译路径保持原样。',
-            registers: '只读关联状态镜像，不直接操作硬件 IPC 触发寄存器（由 XhacSendIpc 独占写入）。',
           },
           {
             id: 'CP-002', from_ccp: ['CCP-002'], ac_ids: ['AC-001'],
             module: 'pimc', file: 'src/fm/pimc/pimc_ipc.h', symbol: 'OmPimcIpcConflictCheck',
             change: '补充 ERR_IPC_CONFLICT 错误码宏与 OmPimcIpcConflictCheck 函数原型声明。',
-            exception: '', compatibility: '', registers: '',
+            exception: '', compatibility: '',
           },
         ],
         state_contracts: [
@@ -627,6 +691,7 @@ export const sampleRun: SddRun = {
           { aspect: 'compatibility', impact: '8211 与 6229 共用退出入口文件', mitigation: '以 CHIP_8211 宏隔离，6229 零行为变化' },
         ],
         test_plan: [
+          { cp_id: 'CP-002', ac_ids: ['AC-001'], scenarios: ['冲突错误码兼容'], observation: '引用公共头文件编译并检查返回值为 ERR_IPC_CONFLICT。' },
           { cp_id: 'CP-001', ac_ids: ['AC-001', 'AC-002', 'AC-003'], scenarios: ['正常退出', '冲突态拦截', '同步发送失败回滚', '6229 回归兼容'], observation: '返回码、XhacSendIpc 调用次数、g_auiPimcIpcFlag 状态、冲突计数' },
         ],
         risks: ['异步 ACK 超时清零依赖既有 500us 定时器回调，需在 DT 中核对超时分支覆盖。'],
@@ -713,17 +778,57 @@ export const sampleRun: SddRun = {
 }
 
 /** Curated offline interaction for #sdd/example so Ask / Revise / Stale flows can be verified offline. */
+function hasTimeoutTest(design: DesignData) {
+  return design.test_plan.some(test => test.ac_ids.includes('AC-002') && test.scenarios.includes('ACK 超时后重试'))
+}
+
+// The offline example only checks its own prepared timeout case. Never call a CLI here.
+export function reviewExample(run: SddRun): SddRun {
+  const design = run.steps.design.data
+  if (!design || !stepCurrent(run, 'design') || requiredStep(run, 'design')) return run
+  const fixed = hasTimeoutTest(design)
+  const next = structuredClone(run)
+  next.current_step = 'design'
+  next.updated = Date.now()
+  next.design_review = {
+    status: 'done', error: '', stage: '检视完成', attempt: 'example',
+    based_on: { spec_v: run.steps.spec.version, design_v: run.steps.design.version },
+    data: {
+      decision: fixed ? 'PASS' : 'REWORK',
+      summary: fixed ? '已补齐超时后恢复与重试的验证策略。' : '缺少 ACK 超时后再次退出的验证场景。',
+      checks: {
+        requirements: '同通道互斥和失败恢复分别由 AC-001、AC-002 约束，AC-003 保留兼容路径。',
+        algorithm: '本次只调整 IPC 控制流，不涉及定点计算。',
+        engineering: '短锁保护状态切换，跨模块发送发生在解锁之后。',
+        verification: fixed ? '已指定 500 μs 前后状态和重试次数观测点。' : '现有策略覆盖同步失败，未验证异步超时。',
+      },
+      findings: fixed ? [] : [{
+        area: 'verification', severity: 'blocker', ac_id: 'AC-002', cp_id: 'CP-001',
+        evidence: 'AC-002 要求 ACK 超时后允许重试，CP-001 的测试策略只检查同步发送失败。',
+        action: '补充 ACK 超时后重试场景，检查 500 μs 前后 BUSY / IDLE 状态和 IPC 发送次数。',
+      }],
+    },
+  }
+  next.status = fixed && STEPS.every(k => stepCurrent(next, k)) ? 'completed' : 'waiting'
+  return next
+}
+
 export function applyExampleChat(run: SddRun, step: SddStep, mode: ChatMode, message: string): SddRun {
   const clean = message.trim()
   const now = Date.now()
   if (mode === 'ask') {
+    const review = currentReview(run)?.data
     const answer = step === 'spec'
       ? `基于当前需求规格 v${run.steps.spec.version}：核心差分是「${run.steps.spec.data?.problem.delta}」。若需确认 OQ-001 的返回码约定，可切到「修订本步」直接回复结论。`
+      : step === 'design' && review && /检视|阻断|超时|AC-002/.test(clean)
+        ? review.summary + review.checks.verification
       : step === 'design'
         ? `关于详细设计 v${run.steps.design.version}：采用短锁占位模式（先释放 g_stPimcLock 再调用 XhacSendIpc），同步失败立即回滚 IDLE，避免持锁跨模块死锁。`
         : step === 'code'
           ? `分支 ${run.git.branch} 共修改 ${run.steps.code.data?.git_facts?.changed_files.length ?? 0} 个文件，均在 Scope Guard 白名单内，且保留在工作区未自动提交。`
-          : `AC-002 还缺异步 ACK 超时恢复用例。DT-002 验证同步发送失败回滚，DT-003 检查进入 XhacSendIpc 时自旋锁是否已释放。`
+          : run.steps.dt.data?.coverage.some(c => c.ac_id === 'AC-002' && c.covered)
+            ? 'AC-002 已设计同步失败回滚与异步超时后重试用例，尚未实际执行。'
+            : 'AC-002 还缺异步 ACK 超时恢复用例。DT-002 验证同步发送失败回滚，DT-003 检查进入 XhacSendIpc 时自旋锁是否已释放。'
     return {
       ...run,
       updated: now,
@@ -746,7 +851,11 @@ export function applyExampleChat(run: SddRun, step: SddStep, mode: ChatMode, mes
     next.steps.spec.stale = false
     next.steps.spec.stale_reason = ''
   } else if (step === 'design' && next.steps.design.data) {
-    next.steps.design.data.risks = [...next.steps.design.data.risks, `修订补充：${clean}`]
+    const design = next.steps.design.data
+    if (clean.includes('AC-002') && clean.includes('超时') && !hasTimeoutTest(design)) {
+      design.test_plan.push({ cp_id: 'CP-001', ac_ids: ['AC-002'], scenarios: ['ACK 超时后重试'],
+        observation: '屏蔽 ACK，500 μs 前保持 BUSY，超时回调后恢复 IDLE。再次退出只发送一次 IPC。' })
+    } else design.risks.push(`修订补充：${clean}`)
     next.steps.design.data.revision_note = `已按意见更新详设（v${nextVer}）。`
     next.steps.design.version = nextVer
     next.steps.design.stale = false
@@ -801,6 +910,7 @@ export function stepOutline(run: SddRun, step: SddStep): OutlineItem[] {
     rows.push(
       { id: 'sec-delta', label: '行为变化' },
       { id: 'sec-raw', label: '原始需求' },
+      ...(d.domain_requirements?.length ? [{ id: 'sec-domains', label: '领域需求' }] : []),
       { id: 'sec-ac', label: `验收标准 (${d.acceptance_criteria.length})` },
       { id: 'sec-scope', label: '改动范围' },
     )
@@ -810,9 +920,12 @@ export function stepOutline(run: SddRun, step: SddStep): OutlineItem[] {
     const d = run.steps.design.data
     if (!d) return []
     const rows: OutlineItem[] = [
+      ...(stepCurrent(run, 'design') && !requiredStep(run, 'design') ? [{ id: 'sec-review', label: '设计检视', alert: needsReview(run) }] : []),
       { id: 'sec-solution', label: '选定方案' },
       { id: 'sec-flow', label: '调用流程' },
     ]
+    if (d.architecture?.length || d.data_structures?.length) rows.push({ id: 'sec-architecture', label: '模块与数据结构' })
+    if (d.algorithms?.length) rows.push({ id: 'sec-algorithms', label: '核心算法' })
     if (d.state_contracts.length) {
       rows.push({ id: 'sec-lifecycle', label: '共享状态与并发约束' })
     }
@@ -848,6 +961,25 @@ export function refreshExampleStep(run: SddRun, step: SddStep, accept = false): 
   if (required && !approve) return run
   const next: SddRun = structuredClone(run)
   const target = next.steps[step]
+  const dt = next.steps.dt.data
+  const design = next.steps.design.data
+  if (step === 'dt' && dt && design && hasTimeoutTest(design) && !dt.cases.some(c => c.title === 'ACK 超时后重试')) {
+    const id = 'DT-' + String(dt.cases.length + 1).padStart(3, '0')
+    dt.cases.push({
+      id, title: 'ACK 超时后重试', kind: 'boundary', ac_ids: ['AC-002'], cp_ids: ['CP-001'],
+      precondition: '8211 通道空闲，发送节能退出请求成功，桩函数不返回 ACK。',
+      trigger: '在 499 μs 触发重复退出，500 μs 超时回调完成后再次请求退出。',
+      before_behavior: '重复请求可直接下发 IPC。',
+      expected_behavior: '超时前拒绝重复下发，超时后回收占位并允许重试。',
+      observation: '499 μs 为 BUSY 且累计发送 1 次，超时回调后为 IDLE，重试后累计发送 2 次。',
+    })
+    const coverage = dt.coverage.find(c => c.ac_id === 'AC-002')
+    if (coverage) {
+      coverage.case_ids.push(id)
+      coverage.covered = true
+    }
+    dt.summary = dt.cases.length + ' 条用例覆盖 3 项验收标准，包含同步失败、异步 ACK 超时恢复和 6229 兼容性。尚未执行。'
+  }
   if (approve) next.steps.design.assumptions_spec_v = spec.version
   target.based_on = dependencies(run, step)
   target.version += 1

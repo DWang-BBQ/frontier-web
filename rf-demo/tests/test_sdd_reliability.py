@@ -90,6 +90,106 @@ class ReliabilityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.snapshot()["steps"]["design"]["status"], "cancelled")
         self.assertFalse(self.store.jobs)
 
+    async def test_review_interruption_keeps_documents_but_never_reuses_pass(self):
+        self.completed()
+        steps = self.snapshot()["steps"]
+        self.agent.return_value = schema.normalize_step("review", {
+            "summary": "ok", "checks": {key: "checked" for key in schema.REVIEW_AREAS}, "findings": [],
+        })
+        await self.store.review_design(self.uid, RunStep())
+        await self.wait()
+        self.assertEqual(self.snapshot()["design_review"]["data"]["decision"], "PASS")
+        self.assertIn('"design_review"', schema.build_ask_prompt(self.snapshot(), "design", "Why?"))
+        self.assertNotIn('"design_review"', schema.build_step_prompt(self.snapshot(), "review", []))
+        modified = self.snapshot()
+        modified["steps"]["design"]["version"] += 1
+        self.assertNotIn('"design_review"', schema.build_ask_prompt(modified, "design", "Why?"))
+        await self.store.review_design(self.uid, RunStep())
+        attempt = self.snapshot()["design_review"]["attempt"]
+        await self.conflict(self.store.review_design(self.uid, RunStep()))
+        await self.store.cancel(self.uid, attempt)
+        self.assertEqual(self.snapshot()["design_review"]["status"], "cancelled")
+        self.assertEqual(self.snapshot()["steps"], steps)
+        await self.conflict(self.store.run_step(self.uid, "dt", RunStep()))
+        self.agent.side_effect = TimeoutError()
+        await self.store.review_design(self.uid, RunStep())
+        await self.conflict(self.store.cancel(self.uid, attempt))
+        await self.wait()
+        failed = self.snapshot()
+        self.assertEqual(failed["design_review"]["status"], "failed")
+        self.assertIsNone(failed["design_review"]["data"])
+        self.assertEqual(failed["steps"], steps)
+        await self.conflict(self.store.run_step(self.uid, "code", RunStep()))
+        failed["design_review"]["status"] = "running"
+        self.store.save(failed)
+        restored = SddStore(self.root / "runs", self.config)
+        self.addCleanup(restored.db.close)
+        self.assertIn("中断", restored.get(self.uid)["design_review"]["error"])
+        self.assertEqual(restored.get(self.uid)["steps"], steps)
+        await self.conflict(restored.run_step(self.uid, "code", RunStep()))
+
+    async def test_manual_depth_and_long_requirements(self):
+        text = "算法需求" * 16000
+        spec = self.snapshot()["steps"]["spec"]["data"]
+        spec["domain_requirements"] = [{"id": "DR-1", "title": "A", "requirement": "B", "ac_ids": ["AC-1"]}]
+        self.agent.return_value = spec
+        result = await self.store.launch(CreateSdd(project="test", requirement=text, depth="full"))
+        await self.wait()
+        run = self.store.get(result["id"])
+        self.assertEqual(run["steps"]["spec"]["data"]["depth"], "full")
+        self.assertIn(text, self.agent.call_args.args[3])
+        with self.assertRaises(ValueError):
+            CreateSdd(project="test", requirement=text + "X")
+
+    async def test_domain_to_design_and_observation_coverage(self):
+        run = self.snapshot()
+        spec = run["steps"]["spec"]["data"]
+        spec["depth"] = "full"
+        with self.assertRaisesRegex(ValueError, "AC-1"):
+            schema.validate_links(run, "spec", spec)
+        spec["domain_requirements"] = [{"id": "DR-1", "title": "A", "requirement": "B", "ac_ids": ["AC-1"]}]
+        schema.validate_links(run, "spec", spec)
+        data = schema.normalize_step("design", {
+            "design_goal": "adjust", "solution": {"selected": "lookup"}, "flow": {"target": "apply"},
+            "final_cps": [{"id": "CP-1", "file": "a.c", "change": "A", "ac_ids": ["AC-1"]},
+                          {"id": "CP-2", "file": "b.c", "change": "B", "ac_ids": ["AC-1"]}],
+            "test_plan": [{"cp_id": "CP-1", "ac_ids": ["AC-1"], "scenarios": ["normal"], "observation": "out"}],
+        })
+        with self.assertRaisesRegex(ValueError, "模块"):
+            schema.validate_links(run, "design", data)
+        data["architecture"] = [{"module": "A", "responsibility": "decode", "interface": "decode()"}]
+        data["algorithms"] = [{"name": "avg", "formula": "sum/N", "parameters": "N", "precision": "", "boundaries": "N>0"}]
+        with self.assertRaisesRegex(ValueError, "精度"):
+            schema.validate_links(run, "design", data)
+        data["algorithms"][0]["precision"] = "Q14"
+        with self.assertRaisesRegex(ValueError, "CP-2"):
+            schema.validate_links(run, "design", data)
+        data["test_plan"].append({**data["test_plan"][0], "cp_id": "CP-2"})
+        schema.validate_links(run, "design", data)
+        data["test_plan"][1]["observation"] = ""
+        with self.assertRaisesRegex(ValueError, "观测点"):
+            schema.validate_links(run, "design", data)
+        spec["acceptance_criteria"].append({"id": "AC-2", "criterion": "uncovered"})
+        with self.assertRaisesRegex(ValueError, "AC-2"):
+            schema.validate_links(run, "design", data)
+
+    async def test_review_requires_supporting_evidence_and_valid_references(self):
+        self.completed()
+        run = self.snapshot()
+        finding = {"area": "algorithm", "severity": "suggestion", "ac_id": "AC-1",
+                   "cp_id": "CP-404", "evidence": "rounding unclear", "action": "specify"}
+        result = schema.normalize_step("review", {
+            "summary": "improve", "checks": {key: "evidence" for key in schema.REVIEW_AREAS}, "findings": [finding],
+        })
+        self.assertEqual(result["decision"], "PASS")
+        with self.assertRaisesRegex(ValueError, "CP-404"):
+            schema.validate_links(run, "review", result)
+        result["findings"][0]["cp_id"] = ""
+        schema.validate_links(run, "review", result)
+        result["findings"][0]["evidence"] = ""
+        with self.assertRaisesRegex(ValueError, "证据"):
+            schema.validate_links(run, "review", result)
+
     async def test_failed_refresh_cannot_publish_a_new_version(self):
         self.completed()
         old = self.store.detail(self.uid)
@@ -211,7 +311,7 @@ class ReliabilityTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.snapshot()["steps"]["dt"]["stale"])
 
     async def test_empty_or_truncated_output_cannot_be_reported_as_success(self):
-        for step in schema.STEPS:
+        for step in schema.SCHEMAS:
             with self.assertRaises(ValueError):
                 schema.validate_shape(step, {})
         invalid = self.snapshot()["steps"]["spec"]["data"]

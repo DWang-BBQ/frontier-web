@@ -13,6 +13,10 @@
 
 在左侧「代码开发 → SDD 开发 → 查看示例」可离线体验完整 4 步流程（`需求规格.md` → `详细设计.md` → `变更摘要.md` → `DT用例.md`），含共享状态生命周期与防死锁契约、软门禁待澄清问题及 Codex 追问/修订闭环。所有文档与代码修订均由 Agent 执行，前端保持只读。
 
+新建任务可粘贴原始需求或导入 UTF-8 Markdown 和纯文本。导入内容追加到已有输入后，最多 64,000 字。系统默认按复杂度选择设计深度，也可以手选轻量、标准或完整。涉及数值算法时，详设包含公式、单位、精度、取整和边界条件。
+
+离线示例中打开「详细设计 → 开始检视」，点击 AC-002 或 CP-001 查看超时恢复要求与修改点。通过「按意见修订」发送预填的测试建议，再点「重新检视」。更新代码并重新生成 DT 后可以看到超时重试用例。离线交互使用预设场景，不会调用本机 Codex 或执行测试。
+
 - 后端脚本独立整理在 [bridge/sdd](./bridge/sdd/README.md)（`schema.py` / `runner.py` / `service.py`），复用同一本地服务（`python -m bridge.service`）与 `review.local.json` 的 `projects` 配置（仅需 `repo_path`，可选 `base_branch` 与 `feature_dir`，默认自动探测仓库内 `docs/feature` 特性知识库）。
 - Step 1 / 2 / 4 使用 `codex exec --sandbox read-only` 产出受 Schema 约束的结构化 `sdd.json` 并确定性渲染对应 Markdown；Step 3 默认在主仓库校验工作区干净后 `git checkout -b`（不自动 commit，也支持可选 `worktree` 模式），再执行 `codex exec --sandbox workspace-write` 并由后端直出真实 `changes.diff` 与 Scope Guard 范围核验。
 - 数据保存在本机 `.sdd/` 目录。版本校验与失败恢复规则见[更新日志](../CHANGELOG.md)和[运行与恢复](./bridge/sdd/README.md#运行与恢复)。

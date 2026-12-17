@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, ArrowUpRight, Copy, X } from 'lucide-react'
-import { STEP_META, blockingQuestions, type ChatMode, type SddRevision, type SddRun, type SddStep } from './model'
+import { STEP_META, blockingQuestions, currentReview, type ChatMode, type SddRevision, type SddRun, type SddStep } from './model'
 
 const SUGGESTIONS: Record<SddStep, Record<ChatMode, string[]>> = {
   spec: {
@@ -9,15 +9,15 @@ const SUGGESTIONS: Record<SddStep, Record<ChatMode, string[]>> = {
   },
   design: {
     ask: ['是否存在持锁调外部接口或死锁隐患？', '解释当前方案相对备选的取舍'],
-    revise: ['收紧为短锁占位，解锁后再调外部 IPC', '补齐同步失败与超时的状态清理路径'],
+    revise: ['补齐核心算法的参数单位与边界处理', '明确失败与超时后的状态恢复路径'],
   },
   code: {
     ask: ['逐个 Final CP 核对代码是否完全对齐详设', '哪些分支最值得本地优先单步验证？'],
-    revise: ['回退超出详设白名单的文件改动', '补齐异常分支回滚与冲突计数日志'],
+    revise: ['回退超出详设白名单的文件改动', '补齐异常分支的回滚与日志'],
   },
   dt: {
     ask: ['生命周期异常清理是否全部测到？', '非目标芯片回归用例怎么打桩最轻？'],
-    revise: ['补充并发重入与异步超时恢复用例', '补充 6229 平台兼容回归用例'],
+    revise: ['补充并发重入与异步超时恢复用例', '补充跨平台兼容性回归用例'],
   },
 }
 
@@ -42,6 +42,11 @@ export function AgentDrawer({
   const [mode, setMode] = useState<ChatMode>(scope || prefill ? 'revise' : 'ask')
   const [drafts, setDrafts] = useState({ ask: '', revise: prefill })
   const draft = drafts[mode]
+  const message = (text: string) => {
+    const value = text.trim()
+    return scope && value && !value.includes(scope) ? `[${scope}] ${value}` : value
+  }
+  const tooLong = Array.from(message(draft)).length > 4000
   const setDraft = (value: string) => setDrafts(prev => ({ ...prev, [mode]: value }))
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -67,16 +72,17 @@ export function AgentDrawer({
   }, [onClose])
 
   async function submit(text: string) {
-    const value = text.trim()
-    if (busy || !value) return
-    const finalMsg = scope && !value.includes(scope) ? `[${scope}] ${value}` : value
+    const finalMsg = message(text)
+    if (busy || !finalMsg || tooLong) return
     if (await onSend(mode, finalMsg)) {
       setDrafts(prev => prev[mode] === text ? { ...prev, [mode]: '' } : prev)
     }
     inputRef.current?.focus({ preventScroll: true })
   }
 
-  const starters = question && mode === 'revise' ? []
+  const review = step === 'design' && currentReview(run)?.data
+  const starters = (question || (review && scope)) && mode === 'revise' ? []
+    : review && mode === 'ask' ? ['解释设计检视的依据与影响范围', '怎样验证这份设计的异常路径？']
     : step === 'spec' && mode === 'revise' && blockers.length > 0
     ? blockers.map(q => `回复 ${q.id}：采用「${q.default_assumption}」`)
     : SUGGESTIONS[step][mode]
@@ -144,13 +150,14 @@ export function AgentDrawer({
             <button type="button" aria-pressed={mode === 'ask'} disabled={busy} onClick={() => setMode('ask')}>追问</button>
             <button type="button" aria-pressed={mode === 'revise'} disabled={busy} onClick={() => setMode('revise')}>修订</button>
           </div>
-          <button type="button" className="sdd-send" disabled={busy || !draft.trim()} aria-label="发送" onClick={() => submit(draft)}>
+          <button type="button" className="sdd-send" disabled={busy || !draft.trim() || tooLong} aria-label="发送" onClick={() => submit(draft)}>
             <ArrowUp size={15}/>
           </button>
         </div>
       </div>
       <p className="sdd-composer-note">
-        {demo ? '离线示例 · 修改保存在本机浏览器' : mode === 'revise' ? '修订上游后将自动标示下游需同步' : '只读追问 · 不改动当前文档或分支'}
+        {tooLong ? '含当前条目在内，指令限 4,000 字，请精简。'
+          : demo ? '离线示例 · 修改保存在本机浏览器' : mode === 'revise' ? '修订上游后将自动标示下游需同步' : '只读追问 · 不改动当前文档或分支'}
       </p>
     </footer>
   </aside>

@@ -25,7 +25,8 @@ class SddInput(BaseModel):
 
 class CreateSdd(SddInput):
     project: str = Field(min_length=1, max_length=256)
-    requirement: str = Field(min_length=1, max_length=8000)
+    requirement: str = Field(min_length=1, max_length=64000)
+    depth: Literal["auto", "light", "standard", "full"] = "auto"
     task_id: str = Field(default="", max_length=80)
     base_branch: str = Field(default="", max_length=120)
     branch: str = Field(default="", max_length=120)
@@ -79,15 +80,28 @@ def _dependencies(run, step):
     return {f"{k}_v": run["steps"][k]["version"] for k in sdd_schema.STEPS[:sdd_schema.STEPS.index(step)]}
 
 
+def _needs_review(run):
+    # Opt in once per task. A later revision or a failed retry cannot inherit PASS.
+    review = run.get("design_review")
+    return bool(review) and not (
+        review["status"] == "done" and review["based_on"] == _dependencies(run, "code")
+        and review["data"]["decision"] == "PASS"
+    )
+
+
+def _review_running(run):
+    return (run.get("design_review") or {}).get("status") == "running"
+
+
 def _sync_run_status(run):
     steps = run["steps"]
-    if any(s["status"] == "running" for s in steps.values()):
+    if _review_running(run) or any(s["status"] == "running" for s in steps.values()):
         run["status"] = "running"
     elif steps[run["current_step"]]["status"] == "cancelled":
         run["status"] = "cancelled"
     elif any(s["status"] == "failed" or s.get("error") for s in steps.values()):
         run["status"] = "failed"
-    elif all(s["status"] == "done" and not s["stale"] for s in steps.values()):
+    elif not _needs_review(run) and all(s["status"] == "done" and not s["stale"] for s in steps.values()):
         run["status"] = "completed"
     else:
         run["status"] = "waiting"
@@ -107,6 +121,8 @@ class SddStore:
         self.workspaces = {}
         self.version = 0
         for item in self.all():
+            if _review_running(item):
+                self._interrupted(item, "review", "本地服务曾中断，请重新检视。")
             for step in sdd_schema.STEPS:
                 if item["steps"][step]["status"] == "running":
                     self._interrupted(item, step, "本地服务曾中断，请重试该步骤。")
@@ -161,7 +177,7 @@ class SddStore:
         return json.loads(row[0])
 
     def _summary(self, run):
-        cur = run["steps"][run["current_step"]]
+        cur = run["design_review"] if _review_running(run) else run["steps"][run["current_step"]]
         completed = sum(1 for s in run["steps"].values() if s["status"] == "done" and not s["stale"] and not s["error"])
         return {
             "id": run["id"],
@@ -252,6 +268,7 @@ class SddStore:
             "task_id": body.task_id,
             "title": first_line or "新建 SDD 任务",
             "raw_requirement": body.requirement,
+            "depth": body.depth,
             "git": {
                 "mode": body.git_mode,
                 "base_branch": base_branch,
@@ -291,7 +308,8 @@ class SddStore:
             self.pending.discard(uid)
 
     def _check_inputs(self, run, step, accept=False):
-        for name in sdd_schema.STEPS[:sdd_schema.STEPS.index(step)]:
+        target = "code" if step == "review" else step
+        for name in sdd_schema.STEPS[:sdd_schema.STEPS.index(target)]:
             entry = run["steps"][name]
             label = sdd_schema.STEP_META[name]["label"]
             if entry["status"] != "done" or not entry.get("data") or entry.get("error"):
@@ -300,6 +318,8 @@ class SddStore:
                 raise HTTPException(409, f"「{label}」已过期，请先同步该步骤。")
         if step == "spec":
             return False
+        if step in ("code", "dt") and _needs_review(run):
+            raise HTTPException(409, "请先完成当前版本的设计检视，解决阻断项后再继续。")
         spec = run["steps"]["spec"]
         if spec["data"]["quality_gate"] == "BLOCK":
             raise HTTPException(409, "需求信息不足，请先修订需求规格。")
@@ -317,13 +337,18 @@ class SddStore:
         return True
 
     async def run_step(self, uid: str, step: str, body: RunStep):
+        if step not in sdd_schema.STEPS:
+            raise HTTPException(404, "未知的 SDD 阶段。")
         with self._reserve(uid, body.expected_updated) as run:
             await self._queue(run, step, body)
             return self.detail(uid)
 
+    async def review_design(self, uid, body):
+        with self._reserve(uid, body.expected_updated) as run:
+            await self._queue(run, "review", RunStep())
+            return self.detail(uid)
+
     async def _queue(self, run, step, body, revision=""):
-        if step not in sdd_schema.STEPS:
-            raise HTTPException(404, "未知的 SDD 阶段。")
         cfg = self.projects.get(run["project"])
         if not cfg or not self.has_codex or not self.has_git:
             raise HTTPException(409, "此项目或 Codex CLI 当前不可用。")
@@ -403,10 +428,15 @@ class SddStore:
             return entry
 
     def _start_step_task(self, cfg, run, step, revision_instruction="", accept_assumptions=False, fingerprint=None):
-        meta = sdd_schema.STEP_META[step]
-        init_stage = f"按意见修订{meta['label']}" if revision_instruction else f"启动 {meta['agent']}"
-        run["current_step"] = step
-        step_info = run["steps"][step]
+        if step == "review":
+            init_stage = "独立检视详细设计"
+            run["current_step"] = "design"
+            step_info = run["design_review"] = {"based_on": _dependencies(run, "code"), "data": None}
+        else:
+            meta = sdd_schema.STEP_META[step]
+            init_stage = f"按意见修订{meta['label']}" if revision_instruction else f"启动 {meta['agent']}"
+            run["current_step"] = step
+            step_info = run["steps"][step]
         step_info["status"] = "running"
         step_info["attempt"] = uuid.uuid4().hex
         step_info["started"] = now()
@@ -435,8 +465,13 @@ class SddStore:
         task.add_done_callback(finished)
 
     def _interrupted(self, run, step, message="", cancelled=False):
-        entry = run["steps"][step]
         stage = "已停止" if cancelled else "执行失败"
+        if step == "review":
+            run["design_review"].update(status="cancelled" if cancelled else "failed", ended=now(),
+                                        stage=stage, error=message or "检视已停止，原详设已保留。")
+            self.save(run)
+            return
+        entry = run["steps"][step]
         if entry["version"]:
             message = (message or stage) + f" 保留 v{entry['version']} 供查看，请重试本步。"
         if step == "code" and run["git"]["branch_created"]:
@@ -473,7 +508,7 @@ class SddStore:
 
     async def _execute(self, cfg, run, step, revision_instruction, accept_assumptions, fingerprint):
         folder = self._folder(run["id"])
-        entry = run["steps"][step]
+        entry = run["design_review"] if step == "review" else run["steps"][step]
 
         def log(stage):
             if stage and stage != entry["stage"]:
@@ -508,7 +543,14 @@ class SddStore:
                 diff_text=diff_text, accept_assumptions=accept_assumptions,
             )
             data = await sdd_runner.run_codex_step(step, workdir, folder, prompt, log)
+            if step == "spec" and run.get("depth", "auto") != "auto":
+                data["depth"] = run["depth"]
             sdd_schema.validate_links(run, step, data)
+            if step == "review":
+                candidate = deepcopy(run)
+                candidate["design_review"].update(status="done", data=data, ended=now(), stage="检视完成")
+                self.save(candidate)
+                return
             outputs = {}
             if step == "code":
                 log("核验分支 Git Diff 与详设范围")
@@ -550,7 +592,8 @@ class SddStore:
         job = self.jobs.get(uid)
         if job and not job.done():
             run = self.get(uid)
-            if attempt and attempt != run["steps"][run["current_step"]].get("attempt"):
+            current = run["design_review"] if _review_running(run) else run["steps"][run["current_step"]]
+            if attempt and attempt != current.get("attempt"):
                 raise HTTPException(409, "当前已是新一轮执行，未停止，请刷新后确认。")
             if not job.cancelling():
                 job.cancel()
@@ -590,6 +633,10 @@ def router():
     @api.post("/{uid}/steps/{step}/run")
     async def run_step(request: Request, uid: str, step: str, body: RunStep):
         return await request.app.state.sdd.run_step(uid, step, body)
+
+    @api.post("/{uid}/design-review")
+    async def review_design(request: Request, uid: str, body: StepCommand):
+        return await request.app.state.sdd.review_design(uid, body)
 
     @api.post("/{uid}/steps/{step}/chat")
     async def chat(request: Request, uid: str, step: str, body: StepChat):

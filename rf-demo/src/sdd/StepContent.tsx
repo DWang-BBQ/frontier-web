@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowRight, ArrowUpRight, ChevronDown, MessageCircleQuestion, PenLine } from 'lucide-react'
 import {
   CP_STATUS_LABELS, DFX_LABELS, DT_KIND_LABELS, EVIDENCE_LABELS,
-  STATE_KIND_LABELS, renderMarkdown,
+  STATE_KIND_LABELS, renderMarkdown, requiredStep, stepCurrent,
   type CodeData, type DesignData, type DtData, type SddRun, type SddStep, type SpecData,
 } from './model'
 
@@ -60,8 +60,8 @@ interface ViewCallbacks {
   onTrace: (targetStep: SddStep, itemId: string) => void
 }
 
-function SpecView({ data, rawReq, spotlight, onRevise, onAcceptAssumptions }: {
-  data: SpecData; rawReq: string; onAcceptAssumptions?: () => void
+function SpecView({ data, rawReq, changes, spotlight, onTrace, onRevise, onAcceptAssumptions }: {
+  data: SpecData; rawReq: string; changes: DesignData['final_cps']; onAcceptAssumptions?: () => void
 } & ViewCallbacks) {
   const pending = data.open_questions.filter(q => !q.resolution.trim())
     .sort((a, b) => Number(b.blocking) - Number(a.blocking))
@@ -117,6 +117,21 @@ function SpecView({ data, rawReq, spotlight, onRevise, onAcceptAssumptions }: {
       </details>
     </section>
 
+    {!!data.domain_requirements?.length && <section id="sec-domains" className="sdd-sec">
+      <div className="sdd-sec-head">
+        <h2 className="sdd-sec-mark">领域需求 <small>{data.domain_requirements.length}</small></h2>
+        <button type="button" className="sdd-revise-btn" onClick={() => onRevise('领域需求', '调整领域需求及关联的验收标准：')}><PenLine size={12}/>修订</button>
+      </div>
+      <div className="sdd-items">
+        {data.domain_requirements.map(dr => <div className="sdd-item-row" key={dr.id}>
+          <code>{dr.id}</code>
+          <div><strong>{dr.title}</strong><p>{dr.requirement}</p></div>
+          <span className="sdd-trace-links">{dr.ac_ids.map(id =>
+            <button type="button" key={id} className="sdd-ref-link" onClick={() => onTrace('spec', id)}>{id}</button>)}</span>
+        </div>)}
+      </div>
+    </section>}
+
     <section id="sec-ac" className="sdd-sec">
       <div className="sdd-sec-head">
         <h2 className="sdd-sec-mark">验收标准 <small>{data.acceptance_criteria.length}</small></h2>
@@ -128,6 +143,10 @@ function SpecView({ data, rawReq, spotlight, onRevise, onAcceptAssumptions }: {
           <div>
             <strong>{ac.scenario}</strong>
             <p>{ac.criterion}</p>
+            {!!changes.length && <span className="sdd-trace-links sdd-follow">
+              {changes.filter(cp => cp.ac_ids.includes(ac.id)).map(cp =>
+                <button type="button" className="sdd-ref-link" title={cp.file} key={cp.id} onClick={() => onTrace('design', cp.id)}>{cp.id}<ArrowUpRight size={12}/></button>)}
+            </span>}
           </div>
           <span className="sdd-item-right">
             <span>{ac.scope || '通用'}</span>
@@ -143,10 +162,13 @@ function SpecView({ data, rawReq, spotlight, onRevise, onAcceptAssumptions }: {
       <div className="sdd-sec-head">
         <h2 className="sdd-sec-mark">改动范围</h2>
       </div>
-      {data.non_goals.length > 0 && <dl className="sdd-kv" style={{ marginBottom: 20 }}>
-        <dt>保持不变</dt>
-        <dd>{data.non_goals.map((x, i) => <div key={i}>— {x}</div>)}</dd>
-      </dl>}
+      <dl className="sdd-kv" style={{ marginBottom: 20 }}>
+        {data.feasibility && <><dt>可行性</dt><dd>{data.feasibility}</dd></>}
+        {!!data.impact.scenarios.length && <><dt>涉及场景</dt><dd>{data.impact.scenarios.join(' · ')}</dd></>}
+        {!!data.impact.flows.length && <><dt>涉及流程</dt><dd>{data.impact.flows.join(' · ')}</dd></>}
+        {!!data.non_goals.length && <><dt>保持不变</dt>
+          <dd>{data.non_goals.map((x, i) => <div key={i}>— {x}</div>)}</dd></>}
+      </dl>
       <p className="sdd-prose" style={{ fontSize: 13.5, color: 'var(--soft)', marginBottom: 14 }}>
         主特性 <strong>{data.impact.primary_feature}</strong>
         {data.impact.modules.length > 0 ? ` · 模块 ${data.impact.modules.join(' / ')}` : ''}
@@ -163,12 +185,10 @@ function SpecView({ data, rawReq, spotlight, onRevise, onAcceptAssumptions }: {
   </>
 }
 
-function DesignView({ data, spotlight, onRevise, onTrace }: { data: DesignData } & ViewCallbacks) {
+function DesignView({ data, cases, spotlight, onRevise, onTrace }: { data: DesignData; cases: DtData['cases'] } & ViewCallbacks) {
   const initialCp = data.final_cps.some(c => c.id === spotlight) ? spotlight : (data.final_cps[0]?.id ?? '')
   const [openCp, setOpenCp] = useState(initialCp)
   const hasLifecycle = data.state_contracts.length > 0
-  const touched = new Set(data.dfx.map(d => d.aspect))
-  const unaffected = (Object.keys(DFX_LABELS) as (keyof typeof DFX_LABELS)[]).filter(k => !touched.has(k)).map(k => DFX_LABELS[k])
 
   return <>
     <section id="sec-solution" className="sdd-sec">
@@ -202,6 +222,39 @@ function DesignView({ data, spotlight, onRevise, onTrace }: { data: DesignData }
         <div><span className="sdd-flow-label">修改后</span><pre className="sdd-flow-pre">{data.flow.target}</pre></div>
       </div>
     </section>
+
+    {(!!data.architecture?.length || !!data.data_structures?.length) && <section id="sec-architecture" className="sdd-sec">
+      <div className="sdd-sec-head">
+        <h2 className="sdd-sec-mark">模块与数据结构</h2>
+        <button type="button" className="sdd-revise-btn" onClick={() => onRevise('模块与数据结构', '调整职责与数据流：')}><PenLine size={12}/>修订</button>
+      </div>
+      <dl className="sdd-kv">
+        {!!data.architecture?.length && <><dt>模块职责</dt><dd>
+          {data.architecture.map((m, i) => <div key={i} className="sdd-design-row"><strong>{m.module}</strong>　{m.responsibility}
+            {m.interface && <p>{m.interface}</p>}</div>)}
+        </dd></>}
+        {!!data.data_structures?.length && <><dt>关键数据</dt><dd>
+          {data.data_structures.map((d, i) => <div key={i} className="sdd-design-row"><code>{d.name}</code>　{d.fields}
+            {d.lifetime && <p>{d.lifetime}</p>}</div>)}
+        </dd></>}
+      </dl>
+    </section>}
+
+    {!!data.algorithms?.length && <section id="sec-algorithms" className="sdd-sec">
+      <div className="sdd-sec-head">
+        <h2 className="sdd-sec-mark">核心算法</h2>
+        <button type="button" className="sdd-revise-btn" onClick={() => onRevise('核心算法', '调整算法、精度或边界条件：')}><PenLine size={12}/>修订</button>
+      </div>
+      {data.algorithms.map((a, i) => <div key={i} className="sdd-contract">
+        <h3>{a.name}</h3>
+        <pre className="sdd-flow-pre">{a.formula}</pre>
+        <dl className="sdd-kv">
+          <dt>参数与单位</dt><dd>{a.parameters}</dd>
+          <dt>精度与取整</dt><dd>{a.precision}</dd>
+          <dt>边界条件</dt><dd>{a.boundaries}</dd>
+        </dl>
+      </div>)}
+    </section>}
 
     {hasLifecycle && <section id="sec-lifecycle" className="sdd-sec">
       <div className="sdd-sec-head">
@@ -244,7 +297,6 @@ function DesignView({ data, spotlight, onRevise, onTrace }: { data: DesignData }
             {expanded && <div className="sdd-acc-body">
               <dl className="sdd-kv">
                 <dt>改动细节</dt><dd>{cp.change}</dd>
-                {cp.registers && <><dt>寄存器 / 配置</dt><dd>{cp.registers}</dd></>}
                 {cp.exception && <><dt>异常与回退</dt><dd>{cp.exception}</dd></>}
                 {cp.compatibility && <><dt>芯片 / 兼容</dt><dd>{cp.compatibility}</dd></>}
               </dl>
@@ -253,6 +305,10 @@ function DesignView({ data, spotlight, onRevise, onTrace }: { data: DesignData }
                   验收标准
                   {cp.ac_ids.map(ac => <button key={ac} type="button" className="sdd-ref-link" onClick={() => onTrace('spec', ac)}>{ac}</button>)}
                 </span>
+                {!!cases.length && <span className="sdd-trace-links sdd-follow">
+                  {cases.filter(t => t.cp_ids.includes(cp.id)).map(t =>
+                    <button type="button" className="sdd-ref-link" title={t.title} key={t.id} onClick={() => onTrace('dt', t.id)}>{t.id}<ArrowUpRight size={12}/></button>)}
+                </span>}
                 <button type="button" className="sdd-ghost" onClick={() => onRevise(`${cp.id} · ${cp.file}`, `针对 ${cp.id}（${cp.file}）：`)}>
                   <PenLine size={12}/>修订此 CP
                 </button>
@@ -284,8 +340,12 @@ function DesignView({ data, spotlight, onRevise, onTrace }: { data: DesignData }
         </summary>
         <div className="sdd-fold-body">
           {data.dfx.map((d, i) => <div key={i}><strong>{DFX_LABELS[d.aspect]}</strong>：{d.impact} → {d.mitigation}</div>)}
-          {unaffected.length > 0 && <div style={{ color: 'var(--muted)' }}>其余维度（{unaffected.join(' / ')}）已自检无新增风险。</div>}
-          {data.test_plan.map((t, i) => <div key={i}><code>{t.cp_id}</code> {t.scenarios.join(' · ')}（观测：{t.observation}）</div>)}
+          {data.test_plan.map((t, i) => <div key={i}>
+            <span className="sdd-trace-links">
+              <button type="button" className="sdd-ref-link" onClick={() => onTrace('design', t.cp_id)}>{t.cp_id}</button>
+              {t.ac_ids.map(id => <button key={id} type="button" className="sdd-ref-link" onClick={() => onTrace('spec', id)}>{id}</button>)}
+            </span>　{t.scenarios.join(' · ')}<p>观测　{t.observation}</p>
+          </div>)}
           {data.risks.map((r, i) => <div key={i} style={{ color: 'var(--accent)' }}>遗留风险：{r}</div>)}
         </div>
       </details>
@@ -432,7 +492,10 @@ function DtView({ data, spotlight, onRevise, onTrace }: { data: DtData } & ViewC
         {data.coverage.map(c => <div key={c.ac_id} className="sdd-item-row">
           <button type="button" className="sdd-ref-link" style={{ justifySelf: 'start' }} onClick={() => onTrace('spec', c.ac_id)}>{c.ac_id}</button>
           <div>
-            <strong>{c.case_ids.join(' · ') || '暂无用例'}</strong>
+            <div className="sdd-trace-links">
+              {c.case_ids.length ? c.case_ids.map(id =>
+                <button key={id} type="button" className="sdd-ref-link" onClick={() => onTrace('dt', id)}>{id}</button>) : '暂无用例'}
+            </div>
             <p className="sdd-trace-links">
               对应 CP：{c.cp_ids.map(cp => <button key={cp} type="button" className="sdd-ref-link" onClick={() => onTrace('design', cp)}>{cp}</button>)}
             </p>
@@ -462,8 +525,10 @@ export function StepContent({ run, step, raw, spotlight, onRevise, onTrace, onAc
   const cb = { spotlight, onRevise, onTrace }
   return <>
     {step === 'spec' && <SpecView data={entry.data as SpecData} rawReq={run.raw_requirement}
+      changes={stepCurrent(run, 'design') && !requiredStep(run, 'design') ? run.steps.design.data!.final_cps : []}
       onAcceptAssumptions={onAcceptAssumptions} {...cb}/>}
-    {step === 'design' && <DesignView data={entry.data as DesignData} {...cb}/>}
+    {step === 'design' && <DesignView data={entry.data as DesignData}
+      cases={stepCurrent(run, 'dt') && !requiredStep(run, 'dt') ? run.steps.dt.data!.cases : []} {...cb}/>}
     {step === 'code' && <CodeView data={entry.data as CodeData} diff={run.diff || ''} {...cb}/>}
     {step === 'dt' && <DtView data={entry.data as DtData} {...cb}/>}
   </>
