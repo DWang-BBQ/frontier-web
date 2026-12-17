@@ -501,8 +501,8 @@ export const sampleRun: SddRun = {
         quality_summary: '主场景与平台范围清晰，存在 1 个异常返回码约定待确认（已附默认假设）。',
         targets: ['8211（生效）', '6229（保持不变）'],
         problem: {
-          current: 'PimcEnergyExit() 完成通道号校验后直接调用 XhacSendIpc()，同一通道并发触发退出时会下发重复 IPC。',
-          expected: '8211 平台在发送 IPC 前先检查通道冲突状态；命中冲突时跳过发送并上报冲突，且同步失败/异步超时后通道状态可靠复位。',
+          current: 'PimcEnergyExit() 校验通道号后直接调用 XhacSendIpc()。同一通道并发退出时，可能重复发送 IPC。',
+          expected: '8211 先检查通道状态，冲突时跳过发送并上报。发送失败或等待 ACK 超时后，通道恢复空闲。',
           delta: '在节能退出入口新增 IPC 冲突占位与拦截路径，并闭合同步失败/超时后的状态清理。',
         },
         acceptance_criteria: [
@@ -515,7 +515,7 @@ export const sampleRun: SddRun = {
           {
             id: 'OQ-001',
             blocking: true,
-            question: '冲突拦截时是直接返回 ERR_IPC_CONFLICT，还是静默返回成功并丢弃？',
+            question: '遇到 IPC 冲突时，返回错误码，还是静默丢弃并返回成功？',
             default_assumption: '返回 ERR_IPC_CONFLICT 并记录限频告警与冲突计数',
             resolution: '',
           },
@@ -625,10 +625,10 @@ export const sampleRun: SddRun = {
     dt: {
       status: 'done', version: 1, stale: false, stale_reason: '', started: 44000, ended: 56000, stage: '已完成', logs: ['对照 AC、Final CP 与 changes.diff', '生成行为级 DT 用例与反向缺口检查'], error: '', based_on: { spec_v: 1, design_v: 1, code_v: 1 },
       data: {
-        summary: '覆盖 3/3 验收项与全部 Final CP，共设计 4 条纯行为 DT 用例（含同步失败回滚与 6229 平台回归）。',
+        summary: '4 条用例关联了 3 项验收标准。同步失败回滚和 6229 兼容性已有用例，异步超时恢复仍需补充。',
         coverage: [
           { ac_id: 'AC-001', cp_ids: ['CP-001', 'CP-002'], case_ids: ['DT-001'], covered: true },
-          { ac_id: 'AC-002', cp_ids: ['CP-001'], case_ids: ['DT-002'], covered: true },
+          { ac_id: 'AC-002', cp_ids: ['CP-001'], case_ids: ['DT-002'], covered: false },
           { ac_id: 'AC-003', cp_ids: ['CP-001'], case_ids: ['DT-003', 'DT-004'], covered: true },
         ],
         cases: [
@@ -689,7 +689,7 @@ export function applyExampleChat(run: SddRun, step: SddStep, mode: ChatMode, mes
         ? `关于详细设计 v${run.steps.design.version}：采用短锁占位模式（先释放 g_stPimcLock 再调用 XhacSendIpc），同步失败立即回滚 IDLE，避免持锁跨模块死锁。`
         : step === 'code'
           ? `分支 ${run.git.branch} 共修改 ${run.steps.code.data?.git_facts?.changed_files.length ?? 0} 个文件，均在 Scope Guard 白名单内，且保留在工作区未自动提交。`
-          : `DT 用例已覆盖全部 3 条 AC，其中 DT-002 专门验证同步发送失败回滚，DT-003 断言进入 XhacSendIpc 时自旋锁已释放。`
+          : `AC-002 还缺异步 ACK 超时恢复用例。DT-002 验证同步发送失败回滚，DT-003 检查进入 XhacSendIpc 时自旋锁是否已释放。`
     return {
       ...run,
       updated: now,
@@ -748,7 +748,6 @@ export function applyExampleChat(run: SddRun, step: SddStep, mode: ChatMode, mes
 
 export interface OutlineItem {
   id: string
-  index: string
   label: string
   alert?: boolean
 }
@@ -757,15 +756,16 @@ export function stepOutline(run: SddRun, step: SddStep): OutlineItem[] {
   if (step === 'spec') {
     const d = run.steps.spec.data
     if (!d) return []
-    const hasBlock = d.open_questions.some(q => q.blocking && !q.resolution.trim())
-    const rows: OutlineItem[] = [{ id: 'sec-raw', index: '01', label: '原始需求' }]
-    if (d.open_questions.length) {
-      rows.push({ id: 'sec-oq', index: String(rows.length + 1).padStart(2, '0'), label: `待澄清 (${d.open_questions.length})`, alert: hasBlock })
-    }
+    const pending = d.open_questions.filter(q => !q.resolution.trim())
+    const answered = d.open_questions.length - pending.length
+    const rows: OutlineItem[] = []
+    if (pending.length) rows.push({ id: 'sec-oq', label: `待确认 (${pending.length})`, alert: pending.some(q => q.blocking) })
+    if (answered) rows.push({ id: 'sec-answers', label: `已确认的决策 (${answered})` })
     rows.push(
-      { id: 'sec-delta', index: String(rows.length + 1).padStart(2, '0'), label: '行为差分' },
-      { id: 'sec-ac', index: String(rows.length + 2).padStart(2, '0'), label: `验收标准 (${d.acceptance_criteria.length})` },
-      { id: 'sec-scope', index: String(rows.length + 3).padStart(2, '0'), label: '非目标与候选点' },
+      { id: 'sec-delta', label: '行为变化' },
+      { id: 'sec-raw', label: '原始需求' },
+      { id: 'sec-ac', label: `验收标准 (${d.acceptance_criteria.length})` },
+      { id: 'sec-scope', label: '改动范围' },
     )
     return rows
   }
@@ -773,15 +773,15 @@ export function stepOutline(run: SddRun, step: SddStep): OutlineItem[] {
     const d = run.steps.design.data
     if (!d) return []
     const rows: OutlineItem[] = [
-      { id: 'sec-solution', index: '01', label: '方案决策与复用' },
-      { id: 'sec-flow', index: '02', label: '流程变化' },
+      { id: 'sec-solution', label: '选定方案' },
+      { id: 'sec-flow', label: '调用流程' },
     ]
     if (d.state_contracts.length) {
-      rows.push({ id: 'sec-lifecycle', index: '03', label: '生命周期防死锁', alert: true })
+      rows.push({ id: 'sec-lifecycle', label: '共享状态与并发约束' })
     }
     rows.push(
-      { id: 'sec-cp', index: String(rows.length + 1).padStart(2, '0'), label: `Final CP (${d.final_cps.length})` },
-      { id: 'sec-guard', index: String(rows.length + 2).padStart(2, '0'), label: '编码护栏与验证' },
+      { id: 'sec-cp', label: `修改点 (${d.final_cps.length})` },
+      { id: 'sec-guard', label: '修改边界与验证策略' },
     )
     return rows
   }
@@ -790,17 +790,17 @@ export function stepOutline(run: SddRun, step: SddStep): OutlineItem[] {
     if (!d) return []
     const out = (d.git_facts?.out_of_scope_files.length ?? 0) > 0
     return [
-      { id: 'sec-code-summary', index: '01', label: '变更总述与范围', alert: out },
-      { id: 'sec-files', index: '02', label: `改动文件 (${d.git_facts?.changed_files.length ?? 0})`, alert: out },
-      { id: 'sec-cp-check', index: '03', label: 'CP 核对与自检' },
+      { id: 'sec-code-summary', label: '变更摘要', alert: out },
+      { id: 'sec-files', label: `文件差异 (${d.git_facts?.changed_files.length ?? 0})`, alert: out },
+      { id: 'sec-cp-check', label: '修改点核对' },
     ]
   }
   const d = run.steps.dt.data
   if (!d) return []
   return [
-    { id: 'sec-dt-summary', index: '01', label: '覆盖综述', alert: d.code_gaps.length > 0 },
-    { id: 'sec-dt-cases', index: '02', label: `行为用例 (${d.cases.length})` },
-    { id: 'sec-dt-matrix', index: '03', label: 'AC 覆盖矩阵' },
+    { id: 'sec-dt-summary', label: '用例设计概览', alert: d.code_gaps.length > 0 },
+    { id: 'sec-dt-cases', label: `行为用例 (${d.cases.length})` },
+    { id: 'sec-dt-matrix', label: '验收覆盖矩阵' },
   ]
 }
 

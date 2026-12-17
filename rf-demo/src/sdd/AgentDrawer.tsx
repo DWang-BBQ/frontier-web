@@ -39,20 +39,23 @@ interface Props {
 export function AgentDrawer({
   run, step, turns, scope, prefill, busy, error, demo, onClearScope, onSend, onClose, copy,
 }: Props) {
-  const [mode, setMode] = useState<ChatMode>('revise')
-  const [draft, setDraft] = useState(prefill)
+  const [mode, setMode] = useState<ChatMode>(scope || prefill ? 'revise' : 'ask')
+  const [drafts, setDrafts] = useState({ ask: '', revise: prefill })
+  const draft = drafts[mode]
+  const setDraft = (value: string) => setDrafts(prev => ({ ...prev, [mode]: value }))
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const meta = STEP_META[step]
   const blockers = step === 'spec' ? blockingQuestions(run.steps.spec.data) : []
+  const question = step === 'spec' && run.steps.spec.data?.open_questions.find(q => q.id === scope)
 
   useEffect(() => {
-    if (prefill || scope) inputRef.current?.focus({ preventScroll: true })
-  }, [prefill, scope])
+    inputRef.current?.focus({ preventScroll: true })
+  }, [])
 
   useLayoutEffect(() => {
     const el = listRef.current
-    if (el) el.scrollTop = el.scrollHeight
+    if (el && turns.length) el.scrollTop = el.scrollHeight
   }, [turns.length, busy, error])
 
   useEffect(() => {
@@ -72,7 +75,8 @@ export function AgentDrawer({
     inputRef.current?.focus({ preventScroll: true })
   }
 
-  const starters = step === 'spec' && mode === 'revise' && blockers.length > 0
+  const starters = question && mode === 'revise' ? []
+    : step === 'spec' && mode === 'revise' && blockers.length > 0
     ? blockers.map(q => `回复 ${q.id}：采用「${q.default_assumption}」`)
     : SUGGESTIONS[step][mode]
 
@@ -80,20 +84,26 @@ export function AgentDrawer({
     <header className="sdd-drawer-head">
       <img src="/frontier.svg" alt=""/>
       <strong>{demo ? 'Codex 示例' : 'Codex'}</strong>
-      <span>{meta.agent}</span>
+      <span>{meta.label} · v{run.steps[step].version}</span>
       <button type="button" aria-label="关闭 Codex 面板" onClick={onClose}><X size={17}/></button>
     </header>
 
     {scope && <div className="sdd-drawer-scope">
-      <span>定点锚定 · {scope}</span>
-      <button type="button" onClick={onClearScope}>清除</button>
+      <span>当前条目 · {scope}</span>
+      <button type="button" onClick={() => {
+        if (drafts.revise === prefill) setDrafts(prev => ({ ...prev, revise: '' }))
+        onClearScope()
+      }}>清除</button>
     </div>}
 
     <div className="sdd-drawer-log" ref={listRef} role="log">
       {!turns.length && !busy && <div className="sdd-welcome">
-        <h3>{mode === 'revise' ? `修订${meta.label}` : `追问${meta.label}`}</h3>
-        <p>{meta.file} · v{run.steps[step].version} · 前端保持只读，所有修改均由 Codex 执行。</p>
-        {starters.map(q => <button key={q} type="button" onClick={() => submit(q)}>
+        <h3>{question ? question.question : mode === 'revise' ? '想调整哪里？' : '想确认哪一点？'}</h3>
+        <p>{mode === 'ask' ? '可以追问依据、影响范围或验证方法。'
+          : question ? '可以采用默认假设，也可以改写下方答复。'
+          : step === 'code' && !demo ? '发送后，Codex 会在当前开发分支修改代码。'
+          : '发送修订意见后，相关的下游步骤会提示重新同步。'}</p>
+        {starters.map(q => <button key={q} type="button" onClick={() => { setDraft(q); inputRef.current?.focus() }}>
           <span>{q}</span><ArrowUpRight size={14}/>
         </button>)}
       </div>}
@@ -103,7 +113,7 @@ export function AgentDrawer({
           <div className="sdd-turn-q">{t.prompt}</div>
           <div className="sdd-turn-a">
             <div className="sdd-turn-meta">
-              <span>{t.mode === 'revise' ? 'REVISED' : 'ASK'} · V{t.version_after}</span>
+              <span>{t.mode === 'revise' ? '修订' : '追问'} · v{t.version_after}</span>
               <button type="button" title="复制答复" aria-label="复制答复" onClick={() => copy(t.answer)}><Copy size={12}/></button>
             </div>
             {t.answer}
@@ -130,8 +140,8 @@ export function AgentDrawer({
           }}/>
         <div className="sdd-composer-bar">
           <div className="sdd-mode-pair" role="group" aria-label="交互模式">
-            <button type="button" aria-pressed={mode === 'ask'} onClick={() => setMode('ask')}>追问</button>
-            <button type="button" aria-pressed={mode === 'revise'} onClick={() => setMode('revise')}>修订</button>
+            <button type="button" aria-pressed={mode === 'ask'} disabled={busy} onClick={() => setMode('ask')}>追问</button>
+            <button type="button" aria-pressed={mode === 'revise'} disabled={busy} onClick={() => setMode('revise')}>修订</button>
           </div>
           <button type="button" className="sdd-send" disabled={busy || !draft.trim()} aria-label="发送" onClick={() => submit(draft)}>
             <ArrowUp size={15}/>

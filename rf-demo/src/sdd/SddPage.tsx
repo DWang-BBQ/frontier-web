@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, ChevronRight,
   CircleAlert, CircleCheck, CodeXml, Copy, Download, GitBranch,
-  LoaderCircle, MessageSquare, RefreshCw, RotateCcw, SlidersHorizontal, Square,
+  LoaderCircle, RefreshCw, RotateCcw, SlidersHorizontal, Square,
+  BookOpenText, Braces, Ellipsis, FileText, ListChecks, ListTree, PanelsTopLeft,
 } from 'lucide-react'
 import type { WorkbenchTask } from '../data'
 import { saveFile } from '../reports'
@@ -24,7 +25,7 @@ export function SddList({ runs, center = false }: { runs: SddRunSummary[]; cente
   const limit = center ? 3 : 5
   return <section className={'sdd sdd-list' + (center ? ' center' : '')}>
     <header>
-      <h2>{center ? 'SDD 开发（Codex）' : 'RECENT SDD'}</h2>
+      <h2>{center ? 'SDD 开发（Codex）' : '最近的开发任务'}</h2>
       {runs.length > limit && <button type="button" onClick={() => setAll(!all)}>{all ? '收起' : '查看全部 ' + runs.length}<ChevronDown size={13}/></button>}
     </header>
     {runs.slice(0, all ? undefined : limit).map(run => <a key={run.id} href={'#sdd/' + run.id}>
@@ -52,7 +53,7 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
 
   const project = selectedProject && projects.includes(selectedProject) ? selectedProject : (projects[0] ?? '')
   const projInfo = project ? s.data?.projects[project] : undefined
-  const blocked = portable ? '单文件版仅供离线体验。真实 Codex SDD 请从本机服务打开工作台。'
+  const blocked = portable ? '离线模式下可浏览示例。连接本机服务后即可创建任务。'
     : s.loading ? '正在连接本机服务…'
     : !s.online ? '未连接本机 SDD 服务。'
     : !projects.length ? '请先在 review.local.json 中配置本机项目。'
@@ -80,18 +81,18 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
   }
 
   return <div className="sdd sdd-entry">
-    <header className="sdd-entry-head">
+    <header className="sdd-entry-head workflow-lead">
       <div>
-        <p className="sdd-eyebrow">Spec-Driven Development</p>
-        <h1>先定规格，再落代码<span>。</span></h1>
+        <p>SDD 开发</p>
+        <h1>先定规格，<strong>再落代码<span>。</span></strong></h1>
       </div>
-      <SddTrace step={0}/>
+      <SddTrace/>
     </header>
 
     <form onSubmit={submit} className="sdd-form">
       <textarea aria-label="需求描述" value={requirement}
         onChange={e => { setRequirement(e.target.value); setError('') }}
-        placeholder="输入 AR / 需求描述，由 Codex 依次完成规格拆解、详细设计、分支代码变更与 DT 行为用例…"/>
+        placeholder="粘贴 AR，或描述你希望改变的行为…"/>
       <div className="sdd-form-tools">
         <label className="sdd-select">
           <img src="/frontier.svg" alt=""/>
@@ -152,12 +153,12 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
     <SddList runs={s.data?.runs ?? []}/>
 
     <section className="sdd-example">
-      <h2>EXAMPLE FLOW</h2>
+      <h2>示例项目</h2>
       <a href="#sdd/example">
         <CodeXml size={16}/><code>{sampleRun.task_id}</code>
         <span>
           <strong>{sampleRun.title}</strong>
-          <small>{sampleRun.project}　·　需求规格 → 详细设计（含生命周期防死锁）→ 分支变更 → DT 行为用例</small>
+          <small>{sampleRun.project}　·　从需求规格到 DT 用例</small>
         </span>
         <span>查看示例<ArrowUpRight size={15}/></span>
       </a>
@@ -194,22 +195,25 @@ function StepProgress({ run, step, online, onCancel }: { run: SddRun; step: SddS
   </section>
 }
 
-function railStatus(run: SddRun, step: SddStep): { tone: 'ok' | 'warn' | 'bad' | 'live'; title: string; lead: string } {
+const stepIcons = { spec: FileText, design: PanelsTopLeft, code: Braces, dt: ListChecks }
+
+function stepStatus(run: SddRun, step: SddStep): { tone: 'ok' | 'warn' | 'bad' | 'live'; title: string; lead: string } {
   const entry = run.steps[step]
   if (entry.status === 'running') return { tone: 'live', title: '执行中', lead: entry.stage || 'Codex 正在分析上下文…' }
   if (entry.status === 'failed') return { tone: 'bad', title: '执行失败', lead: entry.error || '请检查本机 Codex 日志后重试。' }
   if (!entry.data) return { tone: 'warn', title: '待启动', lead: `等待 ${STEP_META[step].agent} 生成 ${STEP_META[step].file}。` }
   if (step === 'spec') {
     const d = run.steps.spec.data!
+    const pending = blockingQuestions(d).length
     return {
-      tone: d.quality_gate === 'PASS' ? 'ok' : d.quality_gate === 'CLARIFY' ? 'warn' : 'bad',
-      title: `${d.quality_gate} · ${QUALITY_LABELS[d.quality_gate]}`,
+      tone: d.quality_gate === 'BLOCK' ? 'bad' : pending || d.quality_gate === 'CLARIFY' ? 'warn' : 'ok',
+      title: pending ? `${pending} 项待确认` : QUALITY_LABELS[d.quality_gate],
       lead: d.quality_summary,
     }
   }
   if (step === 'design') {
     const d = run.steps.design.data!
-    return { tone: 'ok', title: `${d.final_cps.length} 个 Final CP`, lead: d.design_goal }
+    return { tone: 'ok', title: `${d.final_cps.length} 个修改点`, lead: d.design_goal }
   }
   if (step === 'code') {
     const d = run.steps.code.data!
@@ -223,8 +227,8 @@ function railStatus(run: SddRun, step: SddStep): { tone: 'ok' | 'warn' | 'bad' |
   const d = run.steps.dt.data!
   const covered = d.coverage.filter(c => c.covered).length
   return {
-    tone: d.code_gaps.length ? 'warn' : 'ok',
-    title: `${d.cases.length} 条行为用例`,
+    tone: d.code_gaps.length || covered < d.coverage.length ? 'warn' : 'ok',
+    title: `${d.cases.length} 条用例 · 未执行`,
     lead: `覆盖 ${covered}/${d.coverage.length} 条验收项 · 纯行为级用例设计文档${d.code_gaps.length ? ` · 发现 ${d.code_gaps.length} 处代码缺口` : ''}`,
   }
 }
@@ -274,7 +278,28 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
     queueMicrotask(() => void reload())
   }, [id, demo, summaryUpdated, reload])
 
-  // Lightweight scrollspy synced to the center reading sheet.
+  // Keep only one toolbar popover open. Close it on outside click or Escape.
+  useEffect(() => {
+    function dismiss(event: Event) {
+      const menu = canvasRef.current?.querySelector<HTMLDetailsElement>('.sdd-menu[open]')
+      if (!menu || !(event.target instanceof Node)) return
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== 'Escape') return
+        menu.querySelector('summary')?.focus()
+      } else if (menu.contains(event.target) && !(event.target instanceof Element && event.target.closest('button,a'))) {
+        return
+      }
+      menu.open = false
+    }
+    document.addEventListener('click', dismiss, true)
+    document.addEventListener('keydown', dismiss)
+    return () => {
+      document.removeEventListener('click', dismiss, true)
+      document.removeEventListener('keydown', dismiss)
+    }
+  }, [])
+
+  // Track the visible section for the compact table of contents.
   useEffect(() => {
     const scroller = canvasRef.current
     if (!scroller || rawMd) return
@@ -308,7 +333,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   const stepTurns = run.revisions.filter(r => r.step === activeStep)
   const outline = stepOutline(run, activeStep)
   const activeAnchor = outline.some(o => o.id === focusSec) ? focusSec : (outline[0]?.id ?? '')
-  const stat = railStatus(run, activeStep)
+  const stat = stepStatus(run, activeStep)
 
   function updateDemo(nextRun: SddRun) {
     saveExampleSdd(nextRun)
@@ -316,41 +341,53 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   }
 
   function switchStep(k: SddStep) {
+    if (activeStep !== k) {
+      setDrawerOpen(false)
+      setChatError('')
+      setReviseTarget(prev => ({ seq: prev.seq + 1, scope: '', prefill: '' }))
+    }
     setActiveStep(k)
     setRawMd(false)
     setActionError('')
     setConfirmKind('')
     setSpotlight('')
     setFocusSec('')
-    canvasRef.current?.scrollTo({ top: 0 })
+    canvasRef.current?.scrollTo({ top: 0, behavior: 'instant' })
   }
 
   function jumpToSection(secId: string) {
     setRawMd(false)
     setFocusSec(secId)
     requestAnimationFrame(() => {
-      canvasRef.current?.querySelector<HTMLElement>('#' + secId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const section = canvasRef.current?.querySelector<HTMLElement>('#' + secId)
+      if (section instanceof HTMLDetailsElement) section.open = true
+      section?.scrollIntoView({ block: 'start' })
     })
   }
 
   function handleTrace(targetStep: SddStep, itemId: string) {
-    setActiveStep(targetStep)
-    setRawMd(false)
+    switchStep(targetStep)
     setSpotlight(itemId)
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        canvasRef.current?.querySelector<HTMLElement>('#item-' + CSS.escape(itemId))?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        canvasRef.current?.querySelector<HTMLElement>('#item-' + CSS.escape(itemId))?.scrollIntoView({ block: 'center' })
       })
     })
   }
 
   function openScopedRevise(scope: string, prefill = '') {
+    setConfirmKind('')
     setReviseTarget(prev => ({ seq: prev.seq + 1, scope, prefill }))
     setDrawerOpen(true)
   }
 
-  async function triggerStep(target: SddStep, opts: { accept_assumptions?: boolean } = {}) {
-    if (!run) return
+  async function triggerStep(target: SddStep, opts: { accept_assumptions?: boolean } = {}, branchConfirmed = false) {
+    if (!run || anyRunning || actionBusy) return
+    if (target === 'code' && !run.git.branch_created && !demo && !branchConfirmed) {
+      setConfirmKind('branch')
+      canvasRef.current?.scrollTo({ top: 0 })
+      return
+    }
     setActionError(''); setConfirmKind('')
     if (demo) {
       updateDemo(refreshExampleStep(run, target))
@@ -391,179 +428,187 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
     }
   }
 
-  const nextLabel = next === 'design' ? '确认规格，进入详设'
+  const nextLabel = next === 'design' ? (blockers.length ? '进入详设' : '确认规格，进入详设')
     : next === 'code' ? (run.git.branch_created ? '更新分支代码' : '确认详设，开分支')
     : next === 'dt' ? '确认变更，设计 DT' : ''
 
+  const spec = run.steps.spec.data
+  const hasDocument = current.data && current.status !== 'running'
+  const showDrawer = drawerOpen && !!current.data
+  const stepError = current.status === 'failed' || current.error
+  const statusTitle = current.stale ? '需同步' : stepError ? '执行异常' : stat.title
+  const secondaryAction = blockers.length > 0 || current.stale || stepError || stat.tone === 'bad'
+
+  function continueFromHere() {
+    if (!next) return
+    if (blockers.length) {
+      setRawMd(false)
+      setConfirmKind('assumptions')
+      canvasRef.current?.scrollTo({ top: 0 })
+      return
+    }
+    void triggerStep(next)
+  }
+
   return <div className="sdd sdd-studio">
-    <header className="sdd-axis">
-      <a href="#sdd"><ArrowLeft size={14}/>全部 SDD</a>
-
-      <nav className="sdd-axis-steps" aria-label="SDD 四阶段">
-        {STEPS.map((k, idx) => {
-          const entry = run.steps[k]
-          const prevReady = idx === 0 || run.steps[STEPS[idx - 1]].status === 'done'
-          const dot = entry.status === 'running' ? 'running'
-            : entry.status === 'failed' ? 'failed'
-            : entry.stale ? 'stale'
-            : entry.status === 'done' ? 'done' : ''
-          return <button key={k} type="button" aria-pressed={activeStep === k}
-            disabled={!prevReady && entry.status === 'pending'}
-            onClick={() => switchStep(k)}>
-            <b>0{idx + 1}</b>{STEP_META[k].label}<i className="sdd-step-dot" data-state={dot || undefined}/>
-          </button>
-        })}
-      </nav>
-
-      <div className="sdd-axis-right">
-        {run.git.branch_created && <button type="button" onClick={() => copy(run.git.branch, '已复制分支名')}>
-          <GitBranch size={13}/><code>{run.git.branch}</code><Copy size={11}/>
-        </button>}
-        {current.data && <button type="button" aria-pressed={rawMd} onClick={() => setRawMd(!rawMd)}>
-          {rawMd ? '排版' : '原文'}
-        </button>}
-        {demo ? <>
-          <button type="button" onClick={() => { setRun(resetExampleSdd()); setActionError(''); setChatError(''); setConfirmKind('') }}>
-            <RotateCcw size={12}/>重置
-          </button>
-          <details>
-            <summary><Download size={13}/>下载<ChevronDown size={11}/></summary>
-            <div>
-              {STEPS.map(k => <a key={k} href="#sdd/example" onClick={e => { e.preventDefault(); saveFile(STEP_META[k].file, renderMarkdown(run, k)) }}>{STEP_META[k].file}</a>)}
-              <a href="#sdd/example" onClick={e => { e.preventDefault(); saveFile('sdd.json', JSON.stringify(run, null, 2)) }}>sdd.json</a>
+    <div className={'sdd-workspace' + (showDrawer ? ' with-drawer' : '')}>
+      <div className="sdd-reader">
+        <div className="sdd-canvas" ref={canvasRef}>
+          <div className="sdd-sheet">
+            <div className="sdd-tools">
+              <a href="#sdd"><ArrowLeft size={15}/>全部 SDD</a>
+              {run.task_id && <code>{run.task_id}</code>}
+              <span className="sdd-version">{demo && '离线示例'}{current.version > 0 && (demo ? ' · ' : '') + 'v' + current.version}</span>
+              {(demo || run.files.length > 0) && <details className="sdd-menu">
+                <summary><Download size={15}/>下载<ChevronDown size={12}/></summary>
+                <div>{demo ? <>
+                  {STEPS.map(k => <button key={k} type="button" onClick={() => saveFile(STEP_META[k].file, renderMarkdown(run, k))}>{STEP_META[k].file}</button>)}
+                  <button type="button" onClick={() => saveFile('sdd.json', JSON.stringify(run, null, 2))}>sdd.json</button>
+                </> : run.files.map(name => <a key={name} href={`${sddApi}/${run.id}/files/${encodeURIComponent(name)}`} download>{name}</a>)}</div>
+              </details>}
+              <details className="sdd-menu">
+                <summary aria-label="更多操作" title="更多操作"><Ellipsis size={19}/></summary>
+                <div>
+                  <div className="sdd-file-info">
+                    <strong>{meta.file}</strong>
+                    <span>{run.project}</span>
+                    <span>{run.git.base_branch}@{run.git.base_sha.slice(0, 7)}</span>
+                    {run.pre_knowledge.available && <span>{run.pre_knowledge.dir}/</span>}
+                  </div>
+                  {run.git.branch_created && <button type="button" title={run.git.branch} onClick={() => copy(run.git.branch, '已复制分支名')}>
+                    <GitBranch size={15}/>复制分支名
+                  </button>}
+                  {current.data && <button type="button" aria-pressed={rawMd} onClick={() => {
+                    setConfirmKind('')
+                    setRawMd(!rawMd)
+                    canvasRef.current?.scrollTo({ top: 0 })
+                  }}><BookOpenText size={15}/>{rawMd ? '返回排版' : '查看 Markdown'}</button>}
+                  {current.data && <button type="button" disabled={anyRunning || actionBusy} onClick={() => triggerStep(activeStep)}>
+                    <RefreshCw size={14}/>重跑本阶段
+                  </button>}
+                  {demo && <button type="button" onClick={() => {
+                    setRun(resetExampleSdd()); setChatError(''); setDrawerOpen(false); switchStep('spec')
+                  }}><RotateCcw size={15}/>重置示例</button>}
+                </div>
+              </details>
             </div>
-          </details>
-        </> : run.files.length > 0 && <details>
-          <summary><Download size={13}/>下载<ChevronDown size={11}/></summary>
-          <div>{run.files.map(name => <a key={name} href={`${sddApi}/${run.id}/files/${encodeURIComponent(name)}`} download>{name}</a>)}</div>
-        </details>}
-      </div>
-    </header>
+            <header className="sdd-heading">
+              <h1>{run.title}</h1>
+              <div className="sdd-meta">
+                <span><GitBranch size={14}/>{run.project}</span>
+                {!!spec?.targets.length && <span>{spec.targets.join(' / ')}</span>}
+                {run.git.branch_created && activeStep === 'code' && <button type="button" onClick={() => copy(run.git.branch, '已复制分支名')}>
+                  <code>{run.git.branch}</code><Copy size={13}/>
+                </button>}
+              </div>
+            </header>
 
-    <div className={'sdd-workspace' + (drawerOpen ? ' with-drawer' : '')}>
-      <aside className="sdd-rail" aria-label="当前阶段大纲与操作">
-        <div className="sdd-rail-head">
-          <div className="sdd-rail-id">
-            <span>{run.task_id || run.project}</span>
-            <span>{current.version > 0 ? `V${current.version}` : '—'}</span>
-          </div>
-          <div className="sdd-rail-status" data-tone={stat.tone}>{stat.title}</div>
-          <div className="sdd-rail-meta">
-            <span>{run.project}</span>
-            <span>{run.git.base_branch}@{run.git.base_sha.slice(0, 7)}</span>
-            {run.pre_knowledge.available && <span>{run.pre_knowledge.dir}/</span>}
-          </div>
-        </div>
-
-        <nav className="sdd-rail-nav" aria-label="章节索引">
-          <div className="sdd-rail-label">INDEX · 0{meta.index}</div>
-          {outline.map(item => <button key={item.id} type="button"
-            aria-current={!rawMd && activeAnchor === item.id ? 'true' : undefined}
-            onClick={() => jumpToSection(item.id)}>
-            <b>{item.index}</b>{item.label}
-            {item.alert && <i className="sdd-rail-alert" aria-label="重点关注"/>}
-          </button>)}
-          {!outline.length && <span className="sdd-rail-meta">等待生成本步产物</span>}
-        </nav>
-
-        <div className="sdd-rail-foot">
-          {current.data && (next ? <button type="button" className="sdd-cta" disabled={anyRunning || actionBusy} onClick={() => {
-            if (activeStep === 'spec' && blockers.length > 0) { setConfirmKind('assumptions'); canvasRef.current?.scrollTo({ top: 0, behavior: 'smooth' }); return }
-            if (activeStep === 'design' && !run.git.branch_created && !demo) { setConfirmKind('branch'); canvasRef.current?.scrollTo({ top: 0, behavior: 'smooth' }); return }
-            void triggerStep(next)
-          }}>
-            {actionBusy ? <LoaderCircle size={14} className="sdd-spin"/> : null}
-            {nextLabel}
-            {!actionBusy && <ArrowRight size={14}/>}
-          </button> : <a className="sdd-cta" href="#review">前往 Code Review<ArrowUpRight size={14}/></a>)}
-
-          {current.data && <div className="sdd-rail-sub">
-            <button type="button" aria-pressed={drawerOpen} onClick={() => setDrawerOpen(!drawerOpen)}>
-              <MessageSquare size={13}/>Codex{stepTurns.length ? ` · ${stepTurns.length}` : ''}
-            </button>
-            <button type="button" disabled={anyRunning || actionBusy} onClick={() => triggerStep(activeStep)}>
-              <RefreshCw size={12}/>重跑
-            </button>
-          </div>}
-        </div>
-      </aside>
-
-      <main className="sdd-canvas" ref={canvasRef}>
-        <article className="sdd-sheet" key={activeStep + '-' + current.version}>
-          <header className="sdd-colophon">
-            <div className="sdd-colophon-kicker">
-              <span>STAGE 0{meta.index}</span>
-              <span>·</span>
-              <span>{meta.agent}</span>
-              <span>·</span>
-              <span>{meta.file}</span>
-              {run.steps.spec.data?.targets.length ? <><span>·</span><span>适用 {run.steps.spec.data.targets.join(' / ')}</span></> : null}
+            <div className="sdd-axis">
+              <nav className="sdd-axis-steps" aria-label="SDD 四阶段">
+                {STEPS.map((k, idx) => {
+                  const entry = run.steps[k]
+                  const ready = idx === 0 || run.steps[STEPS[idx - 1]].status === 'done'
+                  const Icon = stepIcons[k]
+                  const state = entry.status === 'running' ? '正在执行'
+                    : entry.error || entry.status === 'failed' ? '执行异常'
+                    : entry.stale ? '需同步' : entry.status === 'done' ? '已生成' : '待启动'
+                  return <button key={k} type="button" aria-pressed={activeStep === k}
+                    title={STEP_META[k].label + ' · ' + state} disabled={!ready && entry.status === 'pending'}
+                    onClick={() => switchStep(k)}>
+                    {entry.status === 'running' ? <LoaderCircle className="sdd-spin" size={17}/> : <Icon size={17}/>}
+                    {STEP_META[k].label}
+                    {(entry.stale || entry.error || entry.status === 'failed') && <i className="sdd-step-dot" aria-label={state}/>}
+                  </button>
+                })}
+              </nav>
+              {hasDocument && !!outline.length && <details className="sdd-menu" key={activeStep}>
+                <summary aria-label="章节目录"><ListTree size={16}/><span>目录</span><ChevronDown size={12}/></summary>
+                <div>
+                  {outline.map(item => <button key={item.id} type="button"
+                    aria-current={!rawMd && activeAnchor === item.id ? 'true' : undefined}
+                    onClick={() => jumpToSection(item.id)}>
+                    {item.label}{item.alert && <i className="sdd-step-dot"/>}
+                  </button>)}
+                </div>
+              </details>}
             </div>
-            <h1>{run.title}</h1>
-            <p className="sdd-colophon-lead">{stat.lead}</p>
-          </header>
+            <article className="sdd-document" key={activeStep + '-' + current.version}>
+              {stepError && <p className="sdd-error" role="alert"><CircleAlert size={16}/>{current.error || stat.lead}</p>}
+              {actionError && <p role="alert" className="sdd-error"><CircleAlert size={14}/>{actionError}</p>}
 
-          {actionError && <p role="alert" className="sdd-error"><CircleAlert size={14}/>{actionError}</p>}
+              {current.stale && current.status === 'done' && <div className="sdd-inline-confirm warn">
+                <div className="sdd-inline-row" style={{ justifyContent: 'space-between' }}>
+                  <span>{current.stale_reason || '上游产物已更新'}，建议重新生成本步以保持一致。</span>
+                  <button type="button" className="sdd-cta-sm" disabled={anyRunning || actionBusy} onClick={() => triggerStep(activeStep)}>
+                    <RefreshCw size={12}/>同步本步
+                  </button>
+                </div>
+              </div>}
 
-          {current.stale && current.status === 'done' && <div className="sdd-inline-confirm warn">
-            <div className="sdd-inline-row" style={{ justifyContent: 'space-between' }}>
-              <span>{current.stale_reason || '上游产物已更新'}，建议重新生成本步以保持一致。</span>
-              <button type="button" className="sdd-cta-sm" disabled={anyRunning || actionBusy} onClick={() => triggerStep(activeStep)}>
-                <RefreshCw size={12}/>同步本步
-              </button>
-            </div>
-          </div>}
+              {confirmKind === 'branch' && !run.git.branch_created && <div className="sdd-inline-confirm">
+                <strong>{modeDraft === 'worktree' ? '在独立工作区创建分支' : '在主仓库创建并切换分支'}</strong>
+                <div className="sdd-inline-row">
+                  <GitBranch size={14}/>
+                  <input type="text" aria-label="开发分支名" value={branchDraft} onChange={e => setBranchDraft(e.target.value)}/>
+                  <label className="sdd-check">
+                    <input type="checkbox" checked={modeDraft === 'worktree'} onChange={e => setModeDraft(e.target.checked ? 'worktree' : 'repo')}/>
+                    使用独立 worktree
+                  </label>
+                </div>
+                <div className="sdd-inline-row">
+                  <button type="button" className="sdd-ghost" onClick={() => setConfirmKind('')}>取消</button>
+                  <button type="button" className="sdd-cta-sm" disabled={actionBusy} onClick={() => triggerStep('code', {}, true)}>
+                    创建分支并编码<ArrowRight size={12}/>
+                  </button>
+                </div>
+              </div>}
 
-          {confirmKind === 'assumptions' && blockers.length > 0 && <div className="sdd-inline-confirm warn">
-            <div>仍有 {blockers.length} 个阻断问题未答复。建议先由 Codex 记录答复，或确认按默认假设继续生成详设。</div>
-            <div className="sdd-inline-row">
-              <button type="button" className="sdd-ghost" onClick={() => { openScopedRevise(blockers[0].id, `回复 ${blockers[0].id}：采用「${blockers[0].default_assumption}」`); setConfirmKind('') }}>先去答复</button>
-              <button type="button" className="sdd-cta-sm" disabled={actionBusy} onClick={() => triggerStep('design', { accept_assumptions: true })}>
-                按默认假设继续<ArrowRight size={12}/>
-              </button>
-            </div>
-          </div>}
-
-          {confirmKind === 'branch' && !run.git.branch_created && <div className="sdd-inline-confirm">
-            <div className="sdd-inline-row">
-              <GitBranch size={14}/>
-              <input type="text" aria-label="开发分支名" value={branchDraft} onChange={e => setBranchDraft(e.target.value)}/>
-              <label className="sdd-check">
-                <input type="checkbox" checked={modeDraft === 'worktree'} onChange={e => setModeDraft(e.target.checked ? 'worktree' : 'repo')}/>
-                worktree 隔离
-              </label>
-            </div>
-            <div className="sdd-inline-row">
-              <button type="button" className="sdd-ghost" onClick={() => setConfirmKind('')}>取消</button>
-              <button type="button" className="sdd-cta-sm" disabled={actionBusy} onClick={() => triggerStep('code')}>
-                创建分支并编码<ArrowRight size={12}/>
-              </button>
-            </div>
-          </div>}
-
-          {rawMd && current.data && <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
-            <button type="button" className="sdd-ghost" onClick={() => copy(run.markdowns?.[activeStep] || renderMarkdown(run, activeStep), `已复制 ${meta.file}`)}>
-              <Copy size={12}/>复制 {meta.file}
-            </button>
-          </div>}
-
-          {current.status === 'running'
-            ? <StepProgress run={run} step={activeStep} online={s.online} onCancel={() => s.cancel(run.id)}/>
-            : current.data
-              ? <StepContent run={run} step={activeStep} raw={rawMd} spotlight={spotlight}
-                  onRevise={openScopedRevise} onTrace={handleTrace}/>
-              : <div className="sdd-progress">
-                <h2>{meta.title}</h2>
-                <p>本阶段尚未执行，将由 {meta.agent}（Codex）生成 {meta.file}。</p>
-                <button type="button" className="sdd-cta" style={{ marginTop: 18 }} disabled={anyRunning || actionBusy}
-                  onClick={() => triggerStep(activeStep)}>
-                  启动 {meta.agent}<ArrowRight size={14}/>
+              {rawMd && current.data && <div className="sdd-inline-row sdd-md-tools">
+                <button type="button" className="sdd-ghost" onClick={() => setRawMd(false)}><ArrowLeft size={14}/>返回排版</button>
+                <button type="button" className="sdd-ghost" onClick={() => copy(run.markdowns?.[activeStep] || renderMarkdown(run, activeStep), `已复制 ${meta.file}`)}>
+                  <Copy size={12}/>复制 {meta.file}
                 </button>
               </div>}
-        </article>
-      </main>
 
-      {drawerOpen && current.data && <AgentDrawer key={activeStep + '-' + reviseTarget.seq}
+              {current.status === 'running'
+                ? <StepProgress run={run} step={activeStep} online={s.online} onCancel={() => s.cancel(run.id)}/>
+                : current.data
+                  ? <StepContent run={run} step={activeStep} raw={rawMd} spotlight={spotlight}
+                      onAcceptAssumptions={confirmKind === 'assumptions' ? () => triggerStep('design', { accept_assumptions: true }) : undefined}
+                      onRevise={openScopedRevise} onTrace={handleTrace}/>
+                  : <div className="sdd-progress">
+                    <h2>{meta.title}</h2>
+                    <p>由 {meta.agent}（Codex）生成 {meta.file}。</p>
+                    {confirmKind !== 'branch' && <button type="button" className="sdd-cta" style={{ marginTop: 18 }} disabled={anyRunning || actionBusy}
+                      onClick={() => triggerStep(activeStep)}>
+                      启动 {meta.agent}<ArrowRight size={14}/>
+                    </button>}
+                  </div>}
+            </article>
+          </div>
+        </div>
+        {current.data && <footer className="sdd-foot">
+          <div className="sdd-actions">
+            <button type="button" className="sdd-assistant" aria-pressed={showDrawer} onClick={() => {
+              setReviseTarget(prev => ({ seq: prev.seq + 1, scope: '', prefill: '' }))
+              setDrawerOpen(!showDrawer)
+            }}>
+              <img src="/frontier.svg" alt=""/><span>{showDrawer ? '收起' : '询问'} Codex</span>
+              {!!stepTurns.length && <small>{stepTurns.length}</small>}
+            </button>
+            <span className="sdd-status" data-tone={stepError ? 'bad' : current.stale ? 'warn' : stat.tone} title={stat.lead}>
+              {statusTitle}
+            </span>
+            {confirmKind === 'assumptions' ? <button type="button" className="sdd-cta secondary" onClick={() => setConfirmKind('')}>取消</button>
+            : next ? <button type="button" className={'sdd-cta' + (secondaryAction ? ' secondary' : '')}
+              disabled={anyRunning || actionBusy || !!confirmKind} onClick={continueFromHere}>
+              {nextLabel}
+              {actionBusy ? <LoaderCircle size={14} className="sdd-spin"/> : <ArrowRight size={15}/>}
+            </button> : <a className="sdd-cta" href="#review">前往 Code Review<ArrowUpRight size={14}/></a>}
+          </div>
+        </footer>}
+      </div>
+      {showDrawer && <AgentDrawer key={activeStep + '-' + reviseTarget.seq}
         run={run} step={activeStep} turns={stepTurns}
         scope={reviseTarget.scope} prefill={reviseTarget.prefill}
         busy={chatBusy || current.status === 'running'} error={chatError} demo={demo}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  STEPS, applyExampleChat, blockingQuestions, nextStep, refreshExampleStep, renderMarkdown, sampleRun,
+  STEPS, applyExampleChat, blockingQuestions, nextStep, refreshExampleStep, renderMarkdown, sampleRun, stepOutline,
 } from '../src/sdd/model.ts'
 
 test('SDD defines the exact 4-step pipeline and detects unresolved blocking questions', () => {
@@ -21,6 +21,14 @@ test('Ask mode keeps step versions and downstream freshness untouched', () => {
   assert.equal(after.revisions.length, 1)
   assert.equal(after.revisions[0].mode, 'ask')
   assert.match(after.revisions[0].answer, /短锁占位/)
+})
+
+test('Reading view puts unresolved questions first and keeps answered decisions accessible', () => {
+  const outline = run => stepOutline(run, 'spec').map(item => item.id)
+  assert.deepEqual(outline(sampleRun), ['sec-oq', 'sec-delta', 'sec-raw', 'sec-ac', 'sec-scope'])
+  const answered = applyExampleChat(sampleRun, 'spec', 'revise', '返回 ERR_IPC_CONFLICT')
+  assert.deepEqual(outline(answered), ['sec-answers', 'sec-delta', 'sec-raw', 'sec-ac', 'sec-scope'])
+  assert.equal(stepOutline(sampleRun, 'spec')[0].alert, true)
 })
 
 test('Revising an upstream step closes blockers, bumps version, and marks downstream steps stale', () => {

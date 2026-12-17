@@ -1,50 +1,32 @@
 import { useId } from 'react'
 
-// Four layered sheets share the same isometric projection as Review's RevisionTrace.
-export function SddTrace({ step = 0, live = false }: { step?: number; live?: boolean }) {
-  const id = useId()
-  const paint = (name: string) => `url(#${id}${name})`
-  const active = Math.max(0, Math.min(3, step))
-  const sheets = [
-    { x: -88, y: -14, fill: paint('ink'), stroke: 'none' },
-    { x: -75, y: -32, fill: paint('slate'), stroke: 'none' },
-    { x: -62, y: -50, fill: paint('edge'), stroke: 'none' },
-    { x: -49, y: -68, fill: paint('paper'), stroke: '#d3d2cb' },
-  ]
-  return <svg className={'sdd-trace' + (live ? ' live' : '')} viewBox="0 0 360 174" fill="none" aria-hidden>
+const trail = 'M12 91C66 91 89 36 63 36C37 36 40 115 124 115'
+
+// The upper wing follows Frontier's 11:24 slant. The lower wing doubles as a pen nib.
+export function SddTrace() {
+  const nib = useId()
+  return <svg className="sdd-trace" viewBox="0 0 288 130" fill="none" aria-hidden="true">
     <defs>
-      <linearGradient id={id + 'paper'} x1=".25" y1="0" x2=".75" y2="1">
-        <stop stopColor="white"/><stop offset="1" stopColor="#f5f4ef"/>
-      </linearGradient>
-      <linearGradient id={id + 'ink'} x2="1" y2=".6">
-        <stop stopColor="#41423f"/><stop offset="1" stopColor="#191a18"/>
-      </linearGradient>
-      <linearGradient id={id + 'slate'} x2="1" y2=".6">
-        <stop stopColor="#dcdbd4"/><stop offset="1" stopColor="#c7c6be"/>
-      </linearGradient>
-      <linearGradient id={id + 'edge'} x1=".1" y1="0" x2=".86" y2=".68">
-        <stop stopColor="#ff8852"/><stop offset="1" stopColor="#f44d17"/>
-      </linearGradient>
-      <filter id={id + 'shade'} x="-35%" y="-50%" width="180%" height="210%">
-        <feDropShadow dx="2" dy="7" stdDeviation="6" floodColor="#3f2b10" floodOpacity=".12"/>
-      </filter>
+      <mask id={nib} maskUnits="userSpaceOnUse" x="0" y="0" width="288" height="130">
+        <rect width="288" height="130" fill="white"/>
+        <circle cx="157" cy="82" r="5.25" fill="black"/>
+        <path d="M157 82L124 115" stroke="black" strokeWidth="2.25"/>
+        <circle cx="124" cy="115" r="4.6" fill="black"/>
+      </mask>
     </defs>
-    <g transform="translate(182 90) matrix(1 -.41 .9 .61 0 0)">
-      <path d="M-116 -68H102M-92 66H114" stroke="#d0cfc7" strokeWidth=".9"/>
-      {sheets.slice(0, 3).map((s, i) => (
-        <rect key={i} x={s.x} y={s.y} width="144" height="84" rx="7"
-          fill={i === active ? paint('edge') : s.fill}
-          filter={i === 0 ? paint('shade') : undefined}
-          opacity={i <= active || active === 3 ? 1 : .55}/>
-      ))}
-      <g className="sdd-sheet" strokeLinecap="round">
-        <rect x={sheets[3].x} y={sheets[3].y} width="144" height="84" rx="7"
-          fill={sheets[3].fill} stroke={sheets[3].stroke} filter={paint('shade')}/>
-        <path d="M-32 -50H6M14 -50H32M-32 -36H48M-32 -24H20M-32 -12H38M-32 0H-2" stroke="#282926" strokeWidth="3.2"/>
-        <path d="M28 -24H56M6 0H34" stroke="var(--ember)" strokeWidth="3.2"/>
-        <circle cx="64" cy="-50" r="3.2" fill="var(--ember)"/>
-        <path d="M-32 -36v36" stroke="#dad9d1" strokeWidth="1.2"/>
+    <g mask={`url(#${nib})`}>
+      <g className="sdd-guides" stroke="#c0c1b9">
+        <circle cx="163" cy="65" r="50"/>
+        <path d="M50 115.5L270 27.5M94 0L256 81"/>
+        <path d="M76.5 103.5H83.5M80 100V107M243.5 36.7H250.5M247 33.2V40.2" stroke="#aaa99f"/>
       </g>
+      <g className="sdd-stroke" strokeWidth="1.65" strokeLinecap="round">
+        <path d={trail} stroke="currentColor"/>
+        <path className="sdd-ink" d={trail} pathLength="1" stroke="var(--ember)"/>
+      </g>
+      <path fill="currentColor" d="M86 49L132 56L110 8L182 44L202 33L238 39L213 44L183 72L178 73L175 80L124 115L148 82.2L86 101L143 67L175 48L137 64Z"/>
+      <path fill="var(--ember)" d="M124 115L154 74L199 40Z"/>
     </g>
+    <circle cx="124" cy="115" r="3.55" fill="var(--ember)"/>
   </svg>
 }

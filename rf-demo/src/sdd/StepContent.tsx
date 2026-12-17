@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowUpRight, ChevronDown, PenLine } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, ChevronDown, MessageCircleQuestion, PenLine } from 'lucide-react'
 import {
   CP_STATUS_LABELS, DFX_LABELS, DT_KIND_LABELS, EVIDENCE_LABELS,
   STATE_KIND_LABELS, renderMarkdown,
@@ -60,61 +60,66 @@ interface ViewCallbacks {
   onTrace: (targetStep: SddStep, itemId: string) => void
 }
 
-function SpecView({ data, rawReq, spotlight, onRevise }: { data: SpecData; rawReq: string } & ViewCallbacks) {
-  const hasOq = data.open_questions.length > 0
-  const deltaNum = hasOq ? '03' : '02'
-  const acNum = hasOq ? '04' : '03'
-  const scopeNum = hasOq ? '05' : '04'
-
+function SpecView({ data, rawReq, spotlight, onRevise, onAcceptAssumptions }: {
+  data: SpecData; rawReq: string; onAcceptAssumptions?: () => void
+} & ViewCallbacks) {
+  const pending = data.open_questions.filter(q => !q.resolution.trim())
+    .sort((a, b) => Number(b.blocking) - Number(a.blocking))
+  const answered = data.open_questions.filter(q => q.resolution.trim())
+  const [all, showAll] = useState(false)
   return <>
-    <section id="sec-raw" className="sdd-sec">
-      <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>01</b>原始需求 · 只读真值</span>
-      </div>
-      <div className="sdd-quote">{rawReq}</div>
-    </section>
-
-    {hasOq && <section id="sec-oq" className="sdd-sec">
-      <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>02</b>待澄清问题{data.open_questions.some(q => q.blocking && !q.resolution) && <i/>}</span>
-      </div>
-      <div className="sdd-items">
-        {data.open_questions.map(q => <div key={q.id} id={'item-' + q.id} className={'sdd-item-row' + (spotlight === q.id ? ' spotlight' : '')}>
-          <code>{q.id}</code>
+    {!!pending.length && <section id="sec-oq" className="sdd-sec sdd-questions">
+      {(all || onAcceptAssumptions ? pending : pending.slice(0, 1)).map(q =>
+        <div key={q.id} id={'item-' + q.id} className="sdd-question">
           <div>
-            <strong>{q.question}</strong>
-            <p>{q.resolution ? `已确认：${q.resolution}` : `默认假设：${q.default_assumption}`}</p>
+            <h2><MessageCircleQuestion size={17}/>{q.blocking ? '需要你确认' : '待澄清'}<code>{q.id}</code></h2>
+            <p>{q.question}</p>
+            {q.default_assumption && <small>默认假设　{q.default_assumption}</small>}
           </div>
-          <span className="sdd-item-right">
-            {q.resolution ? <span className="ok">已闭环</span> : <>
-              <span className={q.blocking ? 'bad' : undefined}>{q.blocking ? '阻断' : '提示'}</span>
-              <button type="button" className="sdd-ref-link" onClick={() => onRevise(q.id, `回复 ${q.id}：采用「${q.default_assumption}」`)}>
-                答复<ArrowUpRight size={11}/>
-              </button>
-            </>}
-          </span>
-        </div>)}
-      </div>
+          <button type="button" className={onAcceptAssumptions ? 'sdd-ghost' : 'sdd-cta'} onClick={() => onRevise(q.id,
+            q.default_assumption ? `回复 ${q.id}：采用「${q.default_assumption}」` : `回复 ${q.id}：`)}>
+            答复<ArrowUpRight size={15}/>
+          </button>
+        </div>
+      )}
+      {onAcceptAssumptions ? <div className="sdd-assumptions">
+        <span>暂不答复，按默认假设生成详设吗？</span>
+        <button type="button" className="sdd-cta" onClick={onAcceptAssumptions}>
+          按默认假设继续<ArrowRight size={14}/>
+        </button>
+      </div> : pending.length > 1 && <button type="button" className="sdd-ghost" aria-expanded={all} onClick={() => showAll(!all)}>
+        {all ? '收起其他问题' : `还有 ${pending.length - 1} 个问题`}<ChevronDown size={14}/>
+      </button>}
     </section>}
-
+    {(!pending.length || data.quality_gate === 'BLOCK') && data.quality_summary &&
+      <p className="sdd-summary">{data.quality_summary}</p>}
+    {!!answered.length && <details className="sdd-fold sdd-sec" id="sec-answers">
+      <summary>已确认的决策（{answered.length}）<ChevronDown size={14}/></summary>
+      <div className="sdd-fold-body">{answered.map(q =>
+        <div key={q.id}><strong>{q.id}　{q.question}</strong><p>{q.resolution}</p></div>
+      )}</div>
+    </details>}
     <section id="sec-delta" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>{deltaNum}</b>行为差分 · CURRENT → EXPECTED</span>
-        <button type="button" className="sdd-revise-btn" onClick={() => onRevise('行为差分', '修订行为差分：')}><PenLine size={12}/>修订</button>
+        <h2 className="sdd-sec-mark">行为变化</h2>
+        <button type="button" className="sdd-revise-btn" onClick={() => onRevise('行为变化', '修订行为差分：')}><PenLine size={13}/>修订</button>
       </div>
-      <div className="sdd-compare">
-        <div className="sdd-compare-row"><small>当前行为</small><p>{data.problem.current}</p></div>
-        <div className="sdd-compare-row"><small>期望行为</small><p>{data.problem.expected}</p></div>
+      <div className="sdd-before-after">
+        <div><h3>当前行为</h3><p>{data.problem.current}</p></div>
+        <ArrowRight size={20}/>
+        <div><h3>预期行为</h3><p>{data.problem.expected}</p></div>
       </div>
-      {data.problem.delta && <div className="sdd-delta-callout">
-        <small>BEHAVIOR DELTA</small>
-        {data.problem.delta}
-      </div>}
+      <details id="sec-raw" className="sdd-fold sdd-origin">
+        <summary>查看原始需求<ChevronDown size={14}/></summary>
+        <div className="sdd-quote">{rawReq}</div>
+        {data.problem.delta && <p>关键变化　{data.problem.delta}</p>}
+        {!!pending.length && data.quality_summary && <p>规格评估　{data.quality_summary}</p>}
+      </details>
     </section>
 
     <section id="sec-ac" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>{acNum}</b>验收标准 · ACCEPTANCE CRITERIA</span>
+        <h2 className="sdd-sec-mark">验收标准 <small>{data.acceptance_criteria.length}</small></h2>
         <button type="button" className="sdd-revise-btn" onClick={() => onRevise('验收标准', '补充或调整验收标准：')}><PenLine size={12}/>修订</button>
       </div>
       <div className="sdd-items">
@@ -126,7 +131,7 @@ function SpecView({ data, rawReq, spotlight, onRevise }: { data: SpecData; rawRe
           </div>
           <span className="sdd-item-right">
             <span>{ac.scope || '通用'}</span>
-            <button type="button" className="sdd-revise-btn" onClick={() => onRevise(`${ac.id} · ${ac.scenario}`, `针对 ${ac.id}：`)}>
+            <button type="button" className="sdd-revise-btn" aria-label={'修订 ' + ac.id} onClick={() => onRevise(`${ac.id} · ${ac.scenario}`, `针对 ${ac.id}：`)}>
               <PenLine size={12}/>
             </button>
           </span>
@@ -136,10 +141,10 @@ function SpecView({ data, rawReq, spotlight, onRevise }: { data: SpecData; rawRe
 
     <section id="sec-scope" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>{scopeNum}</b>非目标与候选修改点</span>
+        <h2 className="sdd-sec-mark">改动范围</h2>
       </div>
       {data.non_goals.length > 0 && <dl className="sdd-kv" style={{ marginBottom: 20 }}>
-        <dt>Non-Goals</dt>
+        <dt>保持不变</dt>
         <dd>{data.non_goals.map((x, i) => <div key={i}>— {x}</div>)}</dd>
       </dl>}
       <p className="sdd-prose" style={{ fontSize: 13.5, color: 'var(--soft)', marginBottom: 14 }}>
@@ -162,25 +167,23 @@ function DesignView({ data, spotlight, onRevise, onTrace }: { data: DesignData }
   const initialCp = data.final_cps.some(c => c.id === spotlight) ? spotlight : (data.final_cps[0]?.id ?? '')
   const [openCp, setOpenCp] = useState(initialCp)
   const hasLifecycle = data.state_contracts.length > 0
-  const cpNum = hasLifecycle ? '04' : '03'
-  const guardNum = hasLifecycle ? '05' : '04'
   const touched = new Set(data.dfx.map(d => d.aspect))
   const unaffected = (Object.keys(DFX_LABELS) as (keyof typeof DFX_LABELS)[]).filter(k => !touched.has(k)).map(k => DFX_LABELS[k])
 
   return <>
     <section id="sec-solution" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>01</b>方案决策与复用</span>
+        <h2 className="sdd-sec-mark">选定方案</h2>
         <button type="button" className="sdd-revise-btn" onClick={() => onRevise('方案决策', '调整技术方案：')}><PenLine size={12}/>修订</button>
       </div>
-      <p className="sdd-prose"><strong>{data.solution.selected}</strong></p>
+      <p className="sdd-choice">{data.solution.selected}</p>
       <p className="sdd-prose" style={{ color: 'var(--soft)' }}>{data.solution.rationale}</p>
-      {data.reuse.length > 0 && <dl className="sdd-kv" style={{ marginTop: 18 }}>
+      {data.reuse.length > 0 && <details className="sdd-fold"><summary>复用的现有机制（{data.reuse.length}）<ChevronDown size={13}/></summary><dl className="sdd-kv" style={{ marginTop: 12 }}>
         {data.reuse.map((r, i) => <div key={i} style={{ display: 'contents' }}>
           <dt>{i === 0 ? '复用机制' : ''}</dt>
           <dd><strong>{r.mechanism}</strong>{r.location ? <> · <FilePath file={r.location}/></> : null} — {r.usage}</dd>
         </div>)}
-      </dl>}
+      </dl></details>}
       {data.solution.alternatives.length > 0 && <details className="sdd-fold">
         <summary>未采纳方案（{data.solution.alternatives.length}）<ChevronDown size={13}/></summary>
         <div className="sdd-fold-body">
@@ -191,7 +194,7 @@ function DesignView({ data, spotlight, onRevise, onTrace }: { data: DesignData }
 
     <section id="sec-flow" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>02</b>流程变化 · CURRENT → TARGET</span>
+        <h2 className="sdd-sec-mark">调用流程</h2>
         <button type="button" className="sdd-revise-btn" onClick={() => onRevise('流程变化', '调整调用流转：')}><PenLine size={12}/>修订</button>
       </div>
       <div className="sdd-flows">
@@ -202,7 +205,7 @@ function DesignView({ data, spotlight, onRevise, onTrace }: { data: DesignData }
 
     {hasLifecycle && <section id="sec-lifecycle" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>03</b>共享状态生命周期与防死锁契约<i/></span>
+        <h2 className="sdd-sec-mark">共享状态与并发约束</h2>
         <button type="button" className="sdd-revise-btn" onClick={() => onRevise('生命周期与防死锁契约', '修订共享状态生命周期或并发锁约束：')}><PenLine size={12}/>修订</button>
       </div>
       {data.state_contracts.map((sc, i) => <div key={i} className="sdd-contract">
@@ -212,13 +215,13 @@ function DesignView({ data, spotlight, onRevise, onTrace }: { data: DesignData }
           {sc.contexts.length > 0 && <span>· {sc.contexts.join(' / ')}</span>}
         </div>
         <div className="sdd-timeline">
-          <div className="sdd-tl-node"><small><i/>01 Init</small><span>{sc.lifecycle.init || '—'}</span></div>
-          <div className="sdd-tl-node"><small><i/>02 置位</small><span>{sc.lifecycle.acquire || '—'}</span></div>
-          <div className="sdd-tl-node"><small><i/>03 正常释放</small><span>{sc.lifecycle.release || '—'}</span></div>
-          <div className="sdd-tl-node fault"><small><i/>04 异常清理</small><span>{sc.lifecycle.fault_cleanup || '—'}</span></div>
+          <div className="sdd-tl-node"><small><i/>初始化</small><span>{sc.lifecycle.init || '—'}</span></div>
+          <div className="sdd-tl-node"><small><i/>置位</small><span>{sc.lifecycle.acquire || '—'}</span></div>
+          <div className="sdd-tl-node"><small><i/>正常释放</small><span>{sc.lifecycle.release || '—'}</span></div>
+          <div className="sdd-tl-node fault"><small><i/>异常清理</small><span>{sc.lifecycle.fault_cleanup || '—'}</span></div>
         </div>
         <div className="sdd-delta-callout">
-          <small>CONCURRENCY & DEADLOCK GUARD</small>
+          <small>防死锁约束</small>
           {sc.concurrency_rule}
         </div>
       </div>)}
@@ -226,11 +229,11 @@ function DesignView({ data, spotlight, onRevise, onTrace }: { data: DesignData }
 
     <section id="sec-cp" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>{cpNum}</b>FINAL CHANGE POINTS</span>
+        <h2 className="sdd-sec-mark">修改点 <small>{data.final_cps.length}</small></h2>
       </div>
       <div className="sdd-acc">
         {data.final_cps.map(cp => {
-          const expanded = openCp === cp.id || spotlight === cp.id
+          const expanded = openCp === cp.id
           return <article key={cp.id} id={'item-' + cp.id} className={'sdd-acc-item' + (spotlight === cp.id ? ' spotlight' : '')}>
             <button type="button" className="sdd-acc-btn" aria-expanded={expanded} onClick={() => setOpenCp(expanded ? '' : cp.id)}>
               <code>{cp.id}</code>
@@ -247,7 +250,7 @@ function DesignView({ data, spotlight, onRevise, onTrace }: { data: DesignData }
               </dl>
               <div className="sdd-acc-foot">
                 <span className="sdd-trace-links">
-                  覆盖验收：
+                  验收标准
                   {cp.ac_ids.map(ac => <button key={ac} type="button" className="sdd-ref-link" onClick={() => onTrace('spec', ac)}>{ac}</button>)}
                 </span>
                 <button type="button" className="sdd-ghost" onClick={() => onRevise(`${cp.id} · ${cp.file}`, `针对 ${cp.id}（${cp.file}）：`)}>
@@ -262,7 +265,7 @@ function DesignView({ data, spotlight, onRevise, onTrace }: { data: DesignData }
 
     <section id="sec-guard" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>{guardNum}</b>编码护栏与验证底线</span>
+        <h2 className="sdd-sec-mark">修改边界与验证策略</h2>
         <button type="button" className="sdd-revise-btn" onClick={() => onRevise('编码护栏与 DFX', '调整编码护栏或测试策略：')}><PenLine size={12}/>修订</button>
       </div>
       <dl className="sdd-kv">
@@ -300,18 +303,18 @@ function CodeView({ data, diff, onRevise, onTrace }: { data: CodeData; diff: str
   return <>
     <section id="sec-code-summary" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>01</b>变更总述与范围核验{out.length > 0 && <i/>}</span>
+        <h2 className="sdd-sec-mark">变更摘要</h2>
       </div>
       <p className="sdd-prose">{data.summary}</p>
       {out.length > 0 && <div className="sdd-delta-callout" role="alert">
-        <small>OUT OF SCOPE</small>
+        <small>超出修改范围</small>
         以下文件超出详设白名单，请核实或让 Codex 回退：{out.join('、')}
       </div>}
     </section>
 
     <section id="sec-files" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>02</b>改动文件与真实 DIFF</span>
+        <h2 className="sdd-sec-mark">文件差异 <small>{files.length}</small></h2>
       </div>
       {files.length > 0 ? <div className="sdd-acc">
         {files.map(f => {
@@ -342,7 +345,7 @@ function CodeView({ data, diff, onRevise, onTrace }: { data: CodeData; diff: str
 
     <section id="sec-cp-check" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>03</b>FINAL CP 落地核对与自检</span>
+        <h2 className="sdd-sec-mark">修改点核对</h2>
       </div>
       <div className="sdd-items">
         {data.cp_results.map(r => <div key={r.cp_id} className="sdd-item-row">
@@ -369,22 +372,22 @@ function DtView({ data, spotlight, onRevise, onTrace }: { data: DtData } & ViewC
   return <>
     <section id="sec-dt-summary" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>01</b>覆盖综述与代码缺口{data.code_gaps.length > 0 && <i/>}</span>
+        <h2 className="sdd-sec-mark">用例设计概览 <small>未执行</small></h2>
       </div>
       <p className="sdd-prose">{data.summary}</p>
       {data.code_gaps.length > 0 && <div className="sdd-delta-callout" role="alert">
-        <small>CODE GAPS</small>
+        <small>待补充的代码逻辑</small>
         {data.code_gaps.join('；')}
       </div>}
     </section>
 
     <section id="sec-dt-cases" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>02</b>行为用例明细 · 纯文档设计</span>
+        <h2 className="sdd-sec-mark">行为用例 <small>{data.cases.length}</small></h2>
       </div>
       <div className="sdd-acc">
         {data.cases.map(item => {
-          const expanded = openCase === item.id || spotlight === item.id
+          const expanded = openCase === item.id
           return <article key={item.id} id={'item-' + item.id} className={'sdd-acc-item' + (spotlight === item.id ? ' spotlight' : '')}>
             <button type="button" className="sdd-acc-btn" aria-expanded={expanded} onClick={() => setOpenCase(expanded ? '' : item.id)}>
               <code>{item.id}</code>
@@ -402,12 +405,12 @@ function DtView({ data, spotlight, onRevise, onTrace }: { data: DtData } & ViewC
                 <div className="sdd-compare-row"><small>修改前</small><p>{item.before_behavior}</p></div>
               </div>
               <div className="sdd-delta-callout">
-                <small>EXPECTED BEHAVIOR</small>
+                <small>预期行为</small>
                 {item.expected_behavior}
               </div>
               <div className="sdd-acc-foot">
                 <span className="sdd-trace-links">
-                  追踪：
+                  关联条目
                   {item.ac_ids.map(ac => <button key={ac} type="button" className="sdd-ref-link" onClick={() => onTrace('spec', ac)}>{ac}</button>)}
                   {item.cp_ids.map(cp => <button key={cp} type="button" className="sdd-ref-link" onClick={() => onTrace('design', cp)}>{cp}</button>)}
                 </span>
@@ -423,7 +426,7 @@ function DtView({ data, spotlight, onRevise, onTrace }: { data: DtData } & ViewC
 
     <section id="sec-dt-matrix" className="sdd-sec">
       <div className="sdd-sec-head">
-        <span className="sdd-sec-mark"><b>03</b>验收覆盖矩阵</span>
+        <h2 className="sdd-sec-mark">验收覆盖矩阵</h2>
       </div>
       <div className="sdd-items">
         {data.coverage.map(c => <div key={c.ac_id} className="sdd-item-row">
@@ -434,7 +437,7 @@ function DtView({ data, spotlight, onRevise, onTrace }: { data: DtData } & ViewC
               对应 CP：{c.cp_ids.map(cp => <button key={cp} type="button" className="sdd-ref-link" onClick={() => onTrace('design', cp)}>{cp}</button>)}
             </p>
           </div>
-          <span className="sdd-item-right"><span className={c.covered ? 'ok' : 'bad'}>{c.covered ? '已覆盖' : '未覆盖'}</span></span>
+          <span className="sdd-item-right"><span className={c.covered ? 'ok' : 'bad'}>{c.covered ? '已覆盖' : c.case_ids.length ? '待补充' : '未覆盖'}</span></span>
         </div>)}
       </div>
     </section>
@@ -445,9 +448,10 @@ interface Props extends ViewCallbacks {
   run: SddRun
   step: SddStep
   raw: boolean
+  onAcceptAssumptions?: () => void
 }
 
-export function StepContent({ run, step, raw, spotlight, onRevise, onTrace }: Props) {
+export function StepContent({ run, step, raw, spotlight, onRevise, onTrace, onAcceptAssumptions }: Props) {
   const entry = run.steps[step]
   if (!entry.data) return null
   if (raw) {
@@ -457,7 +461,8 @@ export function StepContent({ run, step, raw, spotlight, onRevise, onTrace }: Pr
   }
   const cb = { spotlight, onRevise, onTrace }
   return <>
-    {step === 'spec' && <SpecView data={entry.data as SpecData} rawReq={run.raw_requirement} {...cb}/>}
+    {step === 'spec' && <SpecView data={entry.data as SpecData} rawReq={run.raw_requirement}
+      onAcceptAssumptions={onAcceptAssumptions} {...cb}/>}
     {step === 'design' && <DesignView data={entry.data as DesignData} {...cb}/>}
     {step === 'code' && <CodeView data={entry.data as CodeData} diff={run.diff || ''} {...cb}/>}
     {step === 'dt' && <DtView data={entry.data as DtData} {...cb}/>}
