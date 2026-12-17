@@ -160,6 +160,7 @@ export interface SddRun {
   task_id: string
   title: string
   raw_requirement: string
+  requirement_files?: {name: string; chars: number}[]
   git: {
     mode: GitMode
     base_branch: string

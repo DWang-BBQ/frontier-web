@@ -1,8 +1,39 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { addAttachments, requirementLength } from '../src/sdd/attachments.ts'
 import {
   STEPS, applyExampleChat, currentReview, needsReview, reviewExample, blockingQuestions, nextStep, refreshExampleStep, renderMarkdown, requiredStep, sampleRun, stepCurrent, stepOutline,
 } from '../src/sdd/model.ts'
+
+test('Requirement files preserve order, normalise line endings, and keep description separate', async () => {
+  const calls = []
+  const docs = await addAttachments('原始描述', [], [
+    new File(['\ufeff# AR\r\n需求一'], 'plan.MD'),
+    new File([Buffer.from('\ufeff需求二', 'utf16le')], 'details.md.txt'),
+    new File(['placeholder'], 'dr.xlsx'),
+  ], async (file, kind) => { calls.push([file.name, kind]); return 'DR-001 📡' })
+  assert.deepEqual(calls, [['dr.xlsx', 'xlsx']])
+  assert.deepEqual(docs.map(f => f.text), ['# AR\n需求一', '需求二', 'DR-001 📡'])
+  assert.equal(requirementLength(' 原始描述 ', docs),
+    Array.from('原始描述\n\n【需求附件 · plan.MD】\n# AR\n需求一\n\n【需求附件 · details.md.txt】\n需求二\n\n【需求附件 · dr.xlsx】\nDR-001 📡').length)
+  assert.ok(requirementLength('', docs) > 0)
+})
+
+test('Invalid upload batches never modify existing attachments', async () => {
+  const initial = [{ name:'one.md', text:'original' }]
+  const add = files => addAttachments('', initial, files, async () => { throw Error('offline') })
+  for (const [file, msg] of [
+    [new File(['x'], 'ONE.md'), /同名/],
+    [new File(['x'], 'two.exe'), /支持/],
+    [new File(['x'], 'two.pdf'), /offline/],
+    [new File([' '], 'two.md'), /文本/],
+    [new File(['a\0b'], 'two.md'), /文本/],
+    [new File([new Uint8Array([255])], 'two.txt'), /UTF-8/],
+    [new File(['a'.repeat(64000)], 'two.md'), /64,000/],
+  ]) await assert.rejects(add([new File(['text'], 'ok.csv'), file]), msg)
+  await assert.rejects(add(Array(8).fill(new File(['a'], 'n.txt'))), /最多/)
+  assert.deepEqual(initial, [{name:'one.md', text:'original'}])
+})
 
 test('SDD defines the exact 4-step pipeline and detects unresolved blocking questions', () => {
   assert.deepEqual([...STEPS], ['spec', 'design', 'code', 'dt'])

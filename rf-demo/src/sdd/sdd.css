@@ -77,6 +77,18 @@
   outline:none!important;background:transparent;padding:3px 8px 18px;
 }
 .sdd-form textarea::placeholder {color:#9b9d95}
+.sdd-form.dragging {outline:1.5px dashed var(--accent);outline-offset:4px;background:#fff8f3}
+.sdd-form.dragging>* {pointer-events:none}
+.sdd-attachments {display:grid;gap:6px;margin:0 4px 14px;min-width:0}
+.sdd-attachment {position:relative;background:var(--wash);border-radius:12px;padding:2px 12px;min-width:0}
+.sdd-attachment summary {width:100%;min-width:0;min-height:36px;padding-right:33px;font-size:13px}
+.sdd-attachment summary span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sdd-attachment summary small {margin-left:auto;font-size:12px;color:var(--muted);white-space:nowrap}
+.sdd-attachment svg {flex:none}
+.sdd-attachment details[open] summary svg:last-child {transform:rotate(180deg)}
+.sdd-attachment pre {font:400 13px/1.75 var(--font-ui);white-space:pre-wrap;overflow-wrap:anywhere;max-height:230px;overflow:auto;margin:4px 0 10px;padding:10px 0;border-top:1px solid var(--line);color:var(--soft)}
+.sdd-attachment>button {position:absolute;right:6px;top:5px;padding:7px;color:var(--soft)}
+.sdd-origin .sdd-quote {max-height:50vh;overflow:auto}
 .sdd-form-tools {display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:4px}
 .sdd-form-tools img {width:16px}
 .sdd-form-tools .sdd-cta {margin-left:auto}

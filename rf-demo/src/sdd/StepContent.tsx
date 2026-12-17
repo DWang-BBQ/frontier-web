@@ -60,8 +60,8 @@ interface ViewCallbacks {
   onTrace: (targetStep: SddStep, itemId: string) => void
 }
 
-function SpecView({ data, rawReq, changes, spotlight, onTrace, onRevise, onAcceptAssumptions }: {
-  data: SpecData; rawReq: string; changes: DesignData['final_cps']; onAcceptAssumptions?: () => void
+function SpecView({ data, rawReq, files, changes, spotlight, onTrace, onRevise, onAcceptAssumptions }: {
+  data: SpecData; rawReq: string; files: SddRun['requirement_files']; changes: DesignData['final_cps']; onAcceptAssumptions?: () => void
 } & ViewCallbacks) {
   const pending = data.open_questions.filter(q => !q.resolution.trim())
     .sort((a, b) => Number(b.blocking) - Number(a.blocking))
@@ -110,7 +110,7 @@ function SpecView({ data, rawReq, changes, spotlight, onTrace, onRevise, onAccep
         <div><h3>预期行为</h3><p>{data.problem.expected}</p></div>
       </div>
       <details id="sec-raw" className="sdd-fold sdd-origin">
-        <summary>查看原始需求<ChevronDown size={14}/></summary>
+        <summary>查看原始需求{!!files?.length && ' · ' + files.length + ' 个附件'}<ChevronDown size={14}/></summary>
         <div className="sdd-quote">{rawReq}</div>
         {data.problem.delta && <p>关键变化　{data.problem.delta}</p>}
         {!!pending.length && data.quality_summary && <p>规格评估　{data.quality_summary}</p>}
@@ -524,7 +524,7 @@ export function StepContent({ run, step, raw, spotlight, onRevise, onTrace, onAc
   }
   const cb = { spotlight, onRevise, onTrace }
   return <>
-    {step === 'spec' && <SpecView data={entry.data as SpecData} rawReq={run.raw_requirement}
+    {step === 'spec' && <SpecView data={entry.data as SpecData} rawReq={run.raw_requirement} files={run.requirement_files}
       changes={stepCurrent(run, 'design') && !requiredStep(run, 'design') ? run.steps.design.data!.final_cps : []}
       onAcceptAssumptions={onAcceptAssumptions} {...cb}/>}
     {step === 'design' && <DesignView data={entry.data as DesignData}

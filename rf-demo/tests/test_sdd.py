@@ -232,6 +232,55 @@ class SddBridgeTest(unittest.TestCase):
         self.assertFalse(sdd_runner.valid_branch_name("sdd/a..b"))
         self.assertTrue(sdd_runner.valid_branch_name("sdd/req-019-ipc"))
 
+    def test_attachment_only_requirement_and_document_boundaries(self):
+        files = [{"name": "a.md", "text": "# 需求说明\n要求一"}, {"name": "b.txt", "text": "补充条件"}]
+        for invalid in [[], files * 2, [{"name": "../a.md", "text": "x"}],
+                        [{"name": "empty.md", "text": " "}], [{"name": "a.md", "text": "x" * 64000}]]:
+            self.assertEqual(self.post("", {"project": PROJECT, "attachments": invalid}).status_code, 422)
+        created = self.post("", {"project": PROJECT, "attachments": files})
+        self.assertEqual(created.status_code, 200, created.text)
+        uid = created.json()["id"]
+        self.wait()
+        run = self.client.get(f"{API}/{uid}").json()
+        self.assertEqual(run["raw_requirement"], "【需求附件 · a.md】\n# 需求说明\n要求一\n\n【需求附件 · b.txt】\n补充条件")
+        self.assertEqual(run["requirement_files"][1], {"name": "b.txt", "chars": 4})
+        self.assertIn("【需求附件 · b.txt】", run["markdowns"]["spec"])
+        url = API + "/attachments/docx/extract"
+        self.assertEqual(self.client.post(url, content=b"abc").status_code, 403)
+        self.assertEqual(self.client.post(url, content=b"abc", headers=HEADERS).status_code, 400)
+        self.assertEqual(self.client.post(url, content=b"0" * (8 * 1024**2 + 1), headers=HEADERS).status_code, 413)
+        self.assertEqual(self.client.post(API + "/attachments/zip/extract", content=b"abc", headers=HEADERS).status_code, 400)
+
+    def test_extract_docx_xlsx_pdf_locally(self):
+        from io import BytesIO
+        from docx import Document
+        from openpyxl import Workbook
+        from pypdf import PdfWriter
+
+        def parse(kind, write):
+            stream = BytesIO()
+            write(stream)
+            return self.client.post(API + f"/attachments/{kind}/extract", content=stream.getvalue(), headers=HEADERS)
+
+        doc = Document()
+        doc.add_heading("调压")
+        table = doc.add_table(1, 2)
+        table.cell(0, 0).text = "DR-01"
+        table.cell(0, 1).text = "保持"
+        doc.add_paragraph("补充说明")
+        self.assertEqual(parse("docx", doc.save).json()["text"], "调压\nDR-01\t保持\n补充说明")
+        book = Workbook()
+        book.active.title = "需求"
+        book.active.append(["REQ-01", None, "测试"])
+        book.create_sheet("隐藏数据").sheet_state = "hidden"
+        book["隐藏数据"].append(["ignored"])
+        self.assertEqual(parse("xlsx", book.save).json()["text"], "工作表 · 需求\nREQ-01\t\t测试")
+        pdf = PdfWriter()
+        pdf.add_blank_page(width=100, height=100)
+        self.assertEqual(parse("pdf", pdf.write).status_code, 400)
+        pdf.encrypt("demo")
+        self.assertIn("解密", parse("pdf", pdf.write).json()["detail"])
+
     def test_full_four_step_flow_main_repo_soft_gate_and_scope_guard(self):
         snap = self.client.get(API).json()
         self.assertTrue(snap["projects"][PROJECT]["has_feature_dir"])

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, ChevronRight,
   CircleAlert, CircleCheck, CodeXml, Copy, Download, GitBranch,
-  LoaderCircle, RefreshCw, RotateCcw, SlidersHorizontal, Square,
+  LoaderCircle, RefreshCw, RotateCcw, SlidersHorizontal, Square, Paperclip, X,
   BookOpenText, Braces, Ellipsis, FileText, ListChecks, ListTree, PanelsTopLeft,
 } from 'lucide-react'
 import type { WorkbenchTask } from '../data'
@@ -14,7 +14,8 @@ import {
   refreshExampleStep, renderMarkdown, requiredStep, sampleRun, specBlockReason, stepCurrent, stepOutline,
   type ChatMode, type GitMode, type SddRun, type SddRunSummary, type SddStep,
 } from './model'
-import { loadExampleSdd, portable, resetExampleSdd, saveExampleSdd, sddApi, sddRequest, type SddService } from './api'
+import { addAttachments, DOCUMENTS, MAX_CHARS, requirementLength, TEXT_FILES, type RequirementFile } from './attachments'
+import { extractDocument, loadExampleSdd, portable, resetExampleSdd, saveExampleSdd, sddApi, sddRequest, type SddService } from './api'
 import { StepContent } from './StepContent'
 import { DesignReviewPanel } from './DesignReview'
 import { AgentDrawer } from './AgentDrawer'
@@ -51,6 +52,11 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
   const [gitMode, setGitMode] = useState<GitMode>('repo')
   const [depth, setDepth] = useState<Depth>('auto')
   const fileInput = useRef<HTMLInputElement>(null)
+  const [attachments, setAttachments] = useState<RequirementFile[]>([])
+  const [dragging, setDragging] = useState(false)
+  const [reading, setReading] = useState(false)
+  const length = requirementLength(requirement, attachments)
+  const tooLong = length > MAX_CHARS
   const [showOpts, setShowOpts] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -64,33 +70,28 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
     : !s.data?.git ? '本机服务找不到 git。'
     : !s.data?.codex ? '本机服务找不到 codex CLI。' : ''
 
-  async function importRequirement(file?: File) {
-    if (!file || busy) return
-    setBusy(true)
+  async function upload(files: FileList) {
+    if (!files.length || reading || busy) return
+    setReading(true)
     setError('')
     try {
-      if (file.size > 256000) throw new Error('请导入不超过 64,000 字的需求文档。')
-      const content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
-      if (!content.trim() || content.includes('\0')) throw new Error('请导入有内容的 Markdown 或纯文本文件。')
-      const combined = [requirement, content].filter(Boolean).join('\n\n')
-      if (Array.from(combined.trim()).length > 64000) throw new Error('合并后超过 64,000 字，已保留原输入。')
-      setRequirement(combined)
+      setAttachments(await addAttachments(requirement, attachments, Array.from(files), extractDocument))
     } catch (err) {
-      setError(err instanceof TypeError ? '请使用 UTF-8 编码的文本文件。' : (err as Error).message)
+      setError('本次未添加文件。' + (err as Error).message)
     } finally {
-      setBusy(false)
+      setReading(false)
     }
   }
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (!requirement.trim() || !project || blocked || busy) return
-    if (Array.from(requirement.trim()).length > 64000) return setError('需求文档超过 64,000 字，请精简后提交。')
+    if (!length || tooLong || !project || blocked || busy || reading) return
     setBusy(true); setError('')
     try {
       await s.create({
         project,
         requirement: requirement.trim(),
+        attachments: attachments.length ? attachments : undefined,
         task_id: ticket,
         base_branch: baseBranch.trim(),
         branch: '',
@@ -113,17 +114,48 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
       <SddTrace/>
     </header>
 
-    <form onSubmit={submit} className="sdd-form">
-      <textarea aria-label="需求描述" value={requirement} readOnly={busy}
+    <form onSubmit={submit} className={'sdd-form' + (dragging ? ' dragging' : '')}
+      onDragOver={e => {
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        if (!busy && !reading) setDragging(true)
+      }}
+      onDragLeave={e => {
+        if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDragging(false)
+      }}
+      onDrop={e => {
+        setDragging(false)
+        if (!e.dataTransfer.files.length) return
+        e.preventDefault()
+        void upload(e.dataTransfer.files)
+      }}>
+      <textarea aria-label="需求描述" value={requirement} readOnly={busy || reading} aria-invalid={tooLong}
         onChange={e => { setRequirement(e.target.value); setError('') }}
-        placeholder="粘贴 AR，或描述你希望改变的行为…"/>
+        onPaste={e => {
+          if (!e.clipboardData.files.length) return
+          e.preventDefault()
+          void upload(e.clipboardData.files)
+        }}
+        placeholder={dragging ? '松开鼠标，添加需求文件' : attachments.length ? '补充说明，例如以哪份需求为准（可选）…' : '描述原始需求，或将需求文件拖到这里…'}/>
+      {!!attachments.length && <div className="sdd-attachments" aria-label="需求附件">
+        {attachments.map(file => <div className="sdd-attachment" key={file.name}>
+          <details>
+            <summary title="预览将提交的正文"><FileText size={15}/><span>{file.name}</span>
+              <small>{Array.from(file.text).length.toLocaleString('en-US')} 字</small><ChevronDown size={13}/></summary>
+            <pre>{file.text}</pre>
+          </details>
+          <button type="button" aria-label={'移除 ' + file.name} disabled={busy || reading}
+            onClick={() => { setAttachments(attachments.filter(f => f !== file)); setError('') }}><X size={15}/></button>
+        </div>)}
+      </div>}
       <div className="sdd-form-tools">
-        <input type="file" accept=".md,.markdown,.txt" ref={fileInput} hidden onChange={e => {
-          void importRequirement(e.target.files?.[0])
+        <input type="file" accept={TEXT_FILES + (portable ? '' : ',' + DOCUMENTS)} multiple ref={fileInput} hidden onChange={e => {
+          if (e.target.files) void upload(e.target.files)
           e.target.value = ''
         }}/>
-        <button type="button" className="sdd-select" disabled={busy} onClick={() => fileInput.current?.click()} title="追加 Markdown 或纯文本需求">
-          <FileText size={14}/>导入 MD
+        <button type="button" className="sdd-select" disabled={busy || reading} onClick={() => fileInput.current?.click()}
+          title={portable ? '支持 MD、TXT、CSV' : '支持 MD、TXT、CSV、DOCX、XLSX 和文字版 PDF'}>
+          {reading ? <LoaderCircle size={14} className="sdd-spin"/> : <Paperclip size={14}/>}{reading ? '读取中…' : '上传文件'}
         </button>
         <label className="sdd-select">
           <img src="/frontier.svg" alt=""/>
@@ -138,7 +170,7 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
         <label className="sdd-select">
           {ticket || '关联工单'}
           <ChevronDown size={13}/>
-          <select aria-label="关联工单" value={ticket} disabled={busy} onChange={e => {
+          <select aria-label="关联工单" value={ticket} disabled={busy || reading} onChange={e => {
             const id = e.target.value
             setTicket(id)
             const picked = tasks.find(t => t.id === id)
@@ -162,7 +194,7 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
           {gitMode === 'worktree' ? 'worktree' : baseBranch.trim() || '分支选项'}
         </button>
 
-        <button className="sdd-cta" disabled={!!blocked || !project || !requirement.trim() || busy}>
+        <button className="sdd-cta" disabled={!!blocked || !project || !length || tooLong || busy || reading}>
           {busy ? '启动中' : '开始拆解'}
           {busy ? <LoaderCircle size={14} className="sdd-spin"/> : <ArrowRight size={14}/>}
         </button>
@@ -179,7 +211,11 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
       </div>}
     </form>
 
-    {projInfo && <p className="sdd-hint">
+    {(!!attachments.length || length > 32000) && <p className={tooLong ? 'sdd-error' : 'sdd-hint'} role="status">
+      {attachments.length > 0 && attachments.length + ' 个附件 · '}{length.toLocaleString('en-US')} / 64,000 字
+      {tooLong ? ' · 已超出上限，请精简' : attachments.length > 0 ? ' · 点击文件名预览，拆解时仅提交提取的文字' : ''}
+    </p>}
+    {projInfo && !blocked && <p className="sdd-hint">
       <CircleCheck size={14}/>
       Codex 已就绪 · {projInfo.has_feature_dir ? `已发现 ${projInfo.feature_dir}/ 特性知识库` : '将只读检索仓库源码'}
     </p>}

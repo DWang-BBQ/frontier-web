@@ -13,9 +13,10 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .. import runner
+from .attachments import MAX_CHARS, extract_attachment
 from . import runner as sdd_runner, schema as sdd_schema
 
 
@@ -23,14 +24,37 @@ class SddInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class RequirementFile(SddInput):
+    name: str = Field(min_length=1, max_length=255, pattern=r"^[^/\\\x00-\x1f]+$")
+    text: str = Field(min_length=1, max_length=MAX_CHARS)
+
+
 class CreateSdd(SddInput):
     project: str = Field(min_length=1, max_length=256)
-    requirement: str = Field(min_length=1, max_length=64000)
+    requirement: str = Field(default="", max_length=MAX_CHARS)
+    attachments: list[RequirementFile] = Field(default_factory=list, max_length=8)
     depth: Literal["auto", "light", "standard", "full"] = "auto"
     task_id: str = Field(default="", max_length=80)
     base_branch: str = Field(default="", max_length=120)
     branch: str = Field(default="", max_length=120)
     git_mode: Literal["repo", "worktree"] = "repo"
+
+    @model_validator(mode="after")
+    def check_input(self):
+        seen = set()
+        for file in self.attachments:
+            if file.name.lower() in seen or "\x00" in file.text:
+                raise ValueError("附件重名或包含非文本内容。")
+            seen.add(file.name.lower())
+        combined = self.combined()
+        if not combined or len(combined) > MAX_CHARS:
+            raise ValueError("请输入需求或上传附件，合计不超过 64,000 字。")
+        return self
+
+    def combined(self):
+        parts = [self.requirement] if self.requirement else []
+        parts.extend(f"【需求附件 · {file.name}】\n{file.text}" for file in self.attachments)
+        return "\n\n".join(parts)
 
 
 class StepCommand(SddInput):
@@ -259,7 +283,7 @@ class SddStore:
         except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
             raise HTTPException(400, str(exc) or "读取基线失败，请检查 Git 工作区。") from exc
 
-        first_line = body.requirement.splitlines()[0].strip()[:48]
+        first_line = (body.requirement or body.attachments[0].text).splitlines()[0].lstrip("# ").strip()[:48]
         run = {
             "schema_version": "sdd.v1",
             "id": uid,
@@ -267,7 +291,8 @@ class SddStore:
             "profile": cfg.profile,
             "task_id": body.task_id,
             "title": first_line or "新建 SDD 任务",
-            "raw_requirement": body.requirement,
+            "raw_requirement": body.combined(),
+            "requirement_files": [{"name": f.name, "chars": len(f.text)} for f in body.attachments],
             "depth": body.depth,
             "git": {
                 "mode": body.git_mode,
@@ -603,6 +628,7 @@ class SddStore:
 
 def router():
     api = APIRouter(prefix="/api/sdd")
+    api.post("/attachments/{kind}/extract")(extract_attachment)
 
     @api.get("")
     async def snapshot(request: Request):

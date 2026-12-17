@@ -1,8 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { RequirementFile } from './attachments'
 import { sampleRun, type ChatMode, type Depth, type GitMode, type SddRevision, type SddRun, type SddSnapshot, type SddStep } from './model'
 
 export const sddApi = '/api/sdd'
 export const portable = location.protocol === 'file:'
+
+export async function extractDocument(file: File, kind: string) {
+  if (portable) throw new Error('请连接本机服务解析 Office 或 PDF，离线可用 MD、TXT、CSV。')
+  const response = await fetch(sddApi + '/attachments/' + kind + '/extract', {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Frontier': 'sdd' }, body: file,
+  }).catch(() => { throw new Error('无法连接本机文档解析服务。') })
+  const result = await response.json().catch(() => null)
+  if (!response.ok || typeof result?.text !== 'string') {
+    throw new Error(typeof result?.detail === 'string' ? result.detail : '请检查本机文档解析服务。')
+  }
+  return result.text as string
+}
 
 export async function sddRequest<T>(path = '', body?: object): Promise<T> {
   let response
@@ -74,7 +87,7 @@ export function useSdd() {
   }, [online, refresh])
 
   async function create(payload: {
-    project: string; requirement: string; task_id: string; base_branch: string; branch: string; git_mode: GitMode; depth: Depth
+    project: string; requirement: string; attachments?: RequirementFile[]; task_id: string; base_branch: string; branch: string; git_mode: GitMode; depth: Depth
   }) {
     const { id } = await sddRequest<{ id: string }>('', payload)
     await refresh()
