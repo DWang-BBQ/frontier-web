@@ -6,6 +6,8 @@ import { Discussion } from './Discussion'
 import { RevisionTrace } from './RevisionTrace'
 
 const severity:Record<string,string> = {critical:'严重',major:'重要',minor:'一般',suggestion:'建议'}
+const risk:Record<string,string> = {HIGH:'高风险',MEDIUM:'中风险',LOW:'低风险'}
+const verdict:Record<string,string> = {uncertain:'复核存疑',skipped:'跳过复核',confirmed:'复核确认',downgraded:'复核降级',rejected:'复核驳回'}
 const views = ['检视意见','行为变化','完整报告']
 
 function Headline({run,report}:{run:Review;report:Report}) {
@@ -13,6 +15,7 @@ function Headline({run,report}:{run:Review;report:Report}) {
   const high=report.issues.filter(i=>i.severity==='major'||i.severity==='critical').length
   const scope=report.behaviors.length?'对比了 '+report.behaviors.length+' 个行为场景，':''
   const counts=scope+(report.issues.length?'发现 '+report.issues.length+' 条意见'+(high?'，其中 '+high+' 条需优先关注。':'。'):'暂无检视意见。')
+  const riskLabel=[risk[report.riskLevel||''], report.riskScore!=null && report.riskScore+'/100'].filter(Boolean).join(' ')
   return <header className="rv-hero">
     <div>
       <div className="rv-kicker" title={run.base+' → '+run.head}><GitPullRequest size={16}/><span>{run.project}</span><b>!{run.iid}</b>
@@ -23,7 +26,9 @@ function Headline({run,report}:{run:Review;report:Report}) {
         <strong data-state={run.stale||run.status==='partial'?'incomplete':run.recommendation}>{recommendation(run)}</strong>
         <span>{example?report.summary:counts}</span>
       </p>
-      <p className={example?'rv-meta':'rv-meta real'}>{states[run.status]}{!example?' · '+agents[run.active||run.backend]:''}
+      <p className={example?'rv-meta':'rv-meta real'}>
+        {riskLabel&&<span>{riskLabel}</span>}
+        <span>{states[run.status]}{!example?' · '+agents[run.active||run.backend]:''}{report.fallbackTriggered?'（已回退）':''}</span>
         <code>{run.base.slice(0,8)} → {run.head.slice(0,8)}</code>
       </p>
     </div>
@@ -42,7 +47,7 @@ function Evidence({item}:{item:Finding}) {
   const lines=item.diff??item.quote.split('\n').map(s=>' '+s)
   const first=item.line
   return <div className="rv-evidence">
-    <pre aria-label={item.diff?'代码差异':'代码引用'}><code>{lines.map((line,index)=>{
+    <pre className={item.diff?undefined:'rv-quote'} aria-label={item.diff?'代码差异':'代码引用'}><code>{lines.map((line,index)=>{
       const flag=line.charAt(0)
       const before=item.diff?.slice(0,index)
       const old=first&&before&&flag!=='+'?first+before.filter(s=>!s.startsWith('+')).length:''
@@ -58,9 +63,15 @@ function Evidence({item}:{item:Finding}) {
   </div>
 }
 
+function Scenario({row}:{row:Behavior}) {
+  return <>{row.title||row.scenario||'场景未命名'}
+    {row.scenario&&<code className="rv-scenario">{row.id}{row.scenario!==row.title?' · '+row.scenario:''}</code>}
+  </>
+}
+
 function Compare({row}:{row:Behavior}) {
   return <section className="rv-compare">
-    <h4>{row.title||'场景未命名'}</h4>
+    <h4><Scenario row={row}/></h4>
     <p><small>修改前</small>{row.before||'报告未提供'}</p>
     <p><small>当前 MR</small>{row.after||'报告未提供'}</p>
     {row.delta&&<p><small>影响</small>{row.delta}</p>}
@@ -74,7 +85,7 @@ function Behaviors({report,open}:{report:Report;open:Open}) {
   return <table className="rv-matrix" aria-label="按场景对照基线和当前 MR 的行为">
     <thead><tr><th>场景</th><th>修改前</th><th>修改后 · 当前 MR</th><th>影响</th></tr></thead>
     <tbody>{report.behaviors.map(b=><tr key={b.id}>
-      <th scope="row" title={b.id}>{b.title||'场景未命名'}
+      <th scope="row" title={b.id}><Scenario row={b}/>
         <div className="rv-refs">{report.issues.filter(i=>i.behaviors.includes(b.id)).map(i=>{
           const anchor=JSON.stringify([b.id,i.id])
           return <button key={i.id} title={[i.reason,i.file].filter(Boolean).join(' · ')}
@@ -129,6 +140,23 @@ function Mark({item,decision,update}:{item:Finding;decision?:Decision;update:(v:
   </>
 }
 
+function Coverage({data}:{data:Report['coverage']}) {
+  if(!data) return null
+  return <section className="rv-coverage" aria-label="检视范围与 UT 证据">
+    <dl>
+      {data.checks&&<div><dt>特性检查</dt><dd>{data.checks.join(' / ')}</dd></div>}
+      {data.required&&<div><dt>有 UT 引用或建议的必选场景</dt><dd>{data.required.join(' / ')}</dd></div>}
+      {data.suggested!=null&&<div><dt>有 UT 建议的场景</dt><dd>{data.suggested}</dd></div>}
+      {data.cited!=null&&<div><dt>有已核实测试引用的场景</dt><dd>{data.cited}</dd></div>}
+    </dl>
+    <p>同一场景可能同时有测试引用和建议。测试执行情况与结果需另行核实。</p>
+    {!!data.missing?.length&&<details>
+      <summary>缺少 {data.missing.length} 项特性检查<ChevronDown size={13}/></summary>
+      <ul>{data.missing.map(key=><li key={key}><code>{key}</code></li>)}</ul>
+    </details>}
+  </section>
+}
+
 function Document({run,report}:{run:Review;report:Report}) {
   const [md,set] = useState('')
   const file=run.files.find(f=>f.endsWith('.md'))
@@ -142,6 +170,7 @@ function Document({run,report}:{run:Review;report:Report}) {
     return ()=>controller.abort()
   },[file,run.id])
   return <div className="rv-document">
+    <Coverage data={report.coverage}/>
     {file?<pre>{md||'正在读取报告…'}</pre>:<>
       <h2>检视意见</h2>
       {!report.issues.length&&<p>{report.summary||'此运行未生成 Markdown 报告。'}</p>}
@@ -187,7 +216,9 @@ function FindingBody({item:i,report,focus,open,update,copy}:FindingProps) {
         {related.map(row=><Compare key={row.id} row={row}/>)}
       </details>}
       <details>
-        <summary><Route size={14}/>{i.proof?'触发路径':'来源信息'}<ChevronDown size={13}/></summary>
+        <summary><Route size={14}/>{verdict[i.verdict||'']||(i.proof?'触发路径':'来源信息')}
+          {i.confidence!=null&&<span>· 置信度 {i.confidence.toFixed(2)}</span>}<ChevronDown size={13}/></summary>
+        {i.suppressed&&<p>此意见未列入 MR 评论载荷，请人工复核。</p>}
         {i.proof&&<p>{i.proof}</p>}
         <code>{i.id} · {i.file||'未定位文件'}{i.line?' · L'+i.line:''}</code>
       </details>
@@ -215,7 +246,7 @@ function Findings({report,run,open,update,copy,expanded,toggle}:Omit<FindingProp
           <button className="rv-toggle" aria-expanded={show} onClick={()=>toggle(show?'':i.id)}>
             <span className="rv-identity"><Risk item={i}/><code>{i.id}</code></span>
             <span className="rv-reason">{i.reason||i.suggestion||'检视意见'}</span>
-            {!show&&decision&&decision.value!=='pending'&&<small>{decisions[decision.value]}</small>}
+            {!show&&(decision&&decision.value!=='pending'?<small>{decisions[decision.value]}</small>:i.pending&&<small>需人工复核</small>)}
             <ChevronDown size={16}/>
           </button>
           <Filename item={i} copy={copy}/>

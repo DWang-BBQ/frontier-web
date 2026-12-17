@@ -1,9 +1,46 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { test } from 'node:test'
+import { createServer as createVite } from 'vite'
+import config from '../vite.config.ts'
 import { addAttachments, requirementLength } from '../src/sdd/attachments.ts'
 import {
   STEPS, applyExampleChat, currentReview, needsReview, reviewExample, blockingQuestions, nextStep, refreshExampleStep, renderMarkdown, requiredStep, sampleRun, stepCurrent, stepOutline,
 } from '../src/sdd/model.ts'
+
+test('Vite forwards SDD status, file-only submissions and progress with the original origin', async t => {
+  async function listen(handler) {
+    const server = createServer(handler).listen(0, '127.0.0.1')
+    t.after(() => new Promise(resolve => server.close(resolve)))
+    await once(server, 'listening')
+    return 'http://127.0.0.1:' + server.address().port
+  }
+  const target = await listen(async (req, res) => {
+    let body = ''
+    for await (const chunk of req.setEncoding('utf8')) body += chunk
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify({ path: req.url, host: req.headers.host, origin: req.headers.origin,
+      header: req.headers['x-frontier'], body }))
+  })
+  const proxy = Object.fromEntries(Object.entries(config.server.proxy).map(([key, options]) => {
+    if (!new RegExp(key).test('/api/sdd')) return [key, options]
+    assert.equal(options.target, 'http://127.0.0.1:8765')
+    assert.equal(options.bypass({socket:{remoteAddress:'192.0.2.1'}}), false)
+    return [key, {...options, target}]
+  }))
+  const vite = await createVite({ configFile: false, server: {middlewareMode:true, proxy, hmr:false, watch:null},
+    optimizeDeps:{ noDiscovery:true } })
+  t.after(() => vite.close())
+  const origin = await listen(vite.middlewares)
+  for (const path of ['/api/sdd', '/api/sdd/events']) {
+    assert.equal((await (await fetch(origin + path)).json()).path, path)
+  }
+  const body = JSON.stringify({requirement:'', attachments:[{name:'需求.md', text:'仅附件拆解'}]})
+  const submitted = await fetch(origin + '/api/sdd', {method:'POST', body,
+    headers:{origin, 'X-Frontier':'sdd', 'Content-Type':'application/json'}})
+  assert.deepEqual(await submitted.json(), {path:'/api/sdd', host:new URL(origin).host, origin, header:'sdd', body})
+})
 
 test('Requirement files preserve order, normalise line endings, and keep description separate', async () => {
   const calls = []

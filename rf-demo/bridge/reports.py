@@ -27,6 +27,25 @@ def linked_scenarios(issue, scenarios, impacts):
     return {s["scenario_id"] for s in scenarios if ids.intersection(s.get("impact_ids") or [])}
 
 
+def _coverage(data):
+    """Keep feature checks, cited tests and suggestions separate, including explicit zeroes."""
+    cov = data.get("ut_coverage_summary")
+    if not isinstance(cov, dict):
+        return None
+    result = {}
+    for name, part, total in (("checks", "disposed_profile_scenarios", "profile_scenarios"),
+                              ("required", "covered_required_scenarios", "required_scenarios")):
+        count, size = cov.get(part), cov.get(total)
+        if type(count) is int and type(size) is int and 0 <= count <= size:
+            result[name] = [count, size]
+    for name, key in (("suggested", "suggested_scenarios"), ("cited", "existing_covered_scenarios"),
+                      ("missing", "missing_profile_scenarios")):
+        values = cov.get(key)
+        if isinstance(values, list) and all(isinstance(v, str) for v in values):
+            result[name] = values if name == "missing" else len(set(values))
+    return result or None
+
+
 def normalize(data):
     scenarios = rows(data.get("scenarios"))
     titles = {s["scenario_id"]: text(s.get("title")) for s in scenarios}
@@ -46,18 +65,27 @@ def normalize(data):
                 key = f"{field}-{i+1}-{key}"
             used.add(key)
             loc = issue.get("location") or {}
-            proof = (issue.get("verification") or {}).get("trigger_proof") or {}
+            verification = issue.get("verification") or {}
+            proof = verification.get("trigger_proof") or {}
+            suppressed = verification.get("publish_suppressed") is True
+            confidence = issue.get("confidence")
             linked = linked_scenarios(issue, scenarios, rows(data.get("impacts")))
             issues.append(dict(
                 id=key, severity=text(issue.get("severity")), category=text(issue.get("category")),
                 reason=text(issue.get("reason")), suggestion=text(issue.get("suggestion")),
-                pending=key in pending or field == "unlinked_issues",
+                pending=key in pending or suppressed or field == "unlinked_issues",
+                suppressed=suppressed, verdict=text(verification.get("verdict")),
+                confidence=confidence if type(confidence) in (int, float) and 0 <= confidence <= 1 else None,
                 file=text(loc.get("file")), line=loc.get("source_line"), side=loc.get("source_side"),
                 binding=text(loc.get("binding_status")), quote=text(loc.get("code_quote")),
                 proof=text(proof.get("execution_path")) if isinstance(proof, dict) else "",
                 behaviors=[b["id"] for b in behaviors if b["scenario"] in linked],
             ))
-    return dict(summary=text(data.get("summary")), issues=issues, behaviors=behaviors)
+    score = (data.get("merge_recommendation") or {}).get("risk_score")
+    fallback = (data.get("performance") or {}).get("backend_fallback") or {}
+    return dict(summary=text(data.get("summary")), issues=issues, behaviors=behaviors,
+                riskLevel=text(data.get("risk_level")), riskScore=score if type(score) is int and 0 <= score <= 100 else None,
+                fallbackTriggered=fallback.get("fallback_triggered") is True, coverage=_coverage(data))
 
 
 def read_report(folder: Path):

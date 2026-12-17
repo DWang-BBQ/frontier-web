@@ -48,7 +48,9 @@
 .sdd-hint svg,.sdd-error svg {flex:none}
 .sdd-error {color:#b53816}
 .sdd-hint button {font-weight:540;color:var(--ink);flex:none}
-.sdd-dot {flex:none;width:5.5px;height:5.5px;border-radius:50%;background:#a8a9a1}
+#sdd-connection {color:var(--ink)}
+#sdd-connection>svg {color:var(--accent)}
+#sdd-connection :is(a,button) {color:var(--accent);font-weight:540}
 
 /* New SDD task */
 .sdd-entry {max-width:920px;margin:0 auto;padding:clamp(28px,7dvh,100px) 0 56px}

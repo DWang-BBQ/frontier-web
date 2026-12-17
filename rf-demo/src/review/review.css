@@ -83,7 +83,7 @@
 .rv-verdict strong:before {content:"";display:inline-block;border-radius:50%;width:7px;height:7px;background:#c59335;margin-right:9px;vertical-align:.15em}
 .rv-verdict [data-state=APPROVE]:before {background:#429571}
 .rv-verdict [data-state=REJECT]:before {background:#d54932}
-.rv-meta {font-size:12px;color:var(--gray);gap:12px;margin-top:10px}
+.rv-meta {font-size:12px;color:var(--gray);gap:5px 14px;margin-top:10px;flex-wrap:wrap}
 .rv-meta code {font-size:11px}
 .rv-hero:has(.rv-verdict) .rv-meta {display:none}
 .rv-hero:has(.rv-verdict) .rv-meta.real {display:flex}
@@ -108,7 +108,7 @@
 .rv-row:before {position:absolute;content:'';inset:4px -14px;background:#28271700;border-radius:9px;transition:background var(--motion)}
 .rv-row:hover:before {background:#28271708}
 /* Reserve space for the title. Longer paths flow onto a line aligned with it. */
-.rv .rv-toggle {display:grid;grid-template-columns:var(--indent) minmax(0,1fr) auto;text-align:left;min-width:0;flex:1 0 calc(var(--indent) + 248px);margin-left:calc(-1 * var(--indent));gap:0}
+.rv .rv-toggle {display:grid;grid-template-columns:var(--indent) minmax(0,1fr) auto;text-align:left;min-width:0;flex:1 1 max-content;margin-left:calc(-1 * var(--indent));gap:0}
 .rv-toggle:after {position:absolute;content:'';inset:0;cursor:pointer}
 .rv-identity {display:flex;align-items:center;gap:16px;padding-right:12px}
 .rv-identity code {font:430 12px var(--font-mono);color:var(--gray)}
@@ -117,7 +117,6 @@
 .rv-severity[data-severity=critical]:before {background:#b02c27}
 .rv-severity[data-severity=major]:before {background:#ec6039}
 .rv-severity[data-severity=minor]:before {background:#d4a044}
-.rv-toggle[aria-expanded=false] .rv-reason {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .rv-reason {font-size:16px;letter-spacing:-.008em;color:var(--ink);font-weight:525;padding-right:16px}
 .rv-toggle[aria-expanded=true] .rv-reason {font-weight:605}
 .rv-filename {position:relative;font:400 12px/1.65 var(--font-mono);color:var(--gray);text-align:left;min-height:32px;min-width:0;max-width:100%}
@@ -137,6 +136,9 @@
 .rv-evidence {container-type:inline-size}
 .rv-evidence pre {overflow:auto;font:430 13px/2.05 var(--font-mono);color:#303632;letter-spacing:.005em;border-radius:8px;scrollbar-width:thin;background:#f1f1ed;padding-block:9px}
 .rv-evidence pre>code {display:block;width:max-content;min-width:100%}
+.rv-evidence .rv-quote>code {width:auto}
+.rv-quote .rv-code-line>span:last-child {min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.rv-quote :is(.rv-num,.rv-sign) {flex:none}
 .rv-code-line {display:flex;align-items:baseline;padding:0 18px 0 4px}
 .rv-code-line[data-change="-"] {background:#f9e8e2}
 .rv-code-line[data-change="+"] {background:#e2f0e7}
@@ -176,6 +178,7 @@
 .rv-notes code {font-size:12px;display:block}
 .rv-compare {margin:10px 0 5px;padding:0 18px;border-left:1px solid #cacbc6;color:var(--soft-ink)}
 .rv-compare h4 {font-size:14px;color:var(--ink);font-weight:535;margin-bottom:5px}
+.rv :is(.rv-compare,.rv-matrix) .rv-scenario {display:block;color:var(--gray);font:400 11px/1.8 var(--font-mono)}
 .rv-compare p {display:flex;margin-top:4px;gap:10px}
 .rv-compare small {width:57px;font-size:12px;line-height:2;color:var(--gray);flex:none}
 .rv-explanation>footer {display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:13px;color:var(--gray);margin-bottom:25px}
@@ -213,6 +216,14 @@
 .rv-document h2:not(:first-child) {margin-top:36px}
 .rv-document section {margin-bottom:22px}
 .rv-document code {font:400 12px var(--font-mono);color:var(--gray)}
+.rv-coverage {border-bottom:1px solid var(--edge);padding-bottom:20px}
+.rv-coverage dl {display:flex;flex-wrap:wrap;gap:16px 30px}
+.rv-coverage dt,.rv-coverage p {font-size:12px;color:var(--gray)}
+.rv-coverage dd {margin:3px 0 0;font:490 18px/1.5 var(--font-mono)}
+.rv-coverage p {margin-top:12px}
+.rv-coverage summary {font-size:13px;margin-top:8px}
+.rv-coverage details[open] svg {transform:rotate(180deg)}
+.rv-coverage ul {margin-top:5px}
 .rv-progress {border-block:1px solid var(--edge);padding:32px 0;line-height:1.8}
 .rv-progress h2 {font-weight:550;gap:10px}
 .rv-progress h2 code {margin-left:auto}

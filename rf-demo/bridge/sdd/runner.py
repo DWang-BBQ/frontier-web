@@ -67,8 +67,18 @@ async def _git(args, cwd, timeout=30, check=True, strip=True):
 
 async def git_base_info(repo_path, preferred_base=""):
     """Inspect repository HEAD / base branch without mutating anything."""
-    code, prefix, _ = await _git(["rev-parse", "--show-prefix"], repo_path, check=False)
-    if code or prefix:
+    code, location, error = await _git(
+        ["rev-parse", "--is-inside-work-tree", "--show-prefix"], repo_path, check=False
+    )
+    if code:
+        reason = error.lower()
+        if "dubious ownership" in reason or "safe.directory" in reason:
+            raise ValueError("Git 拒绝访问此仓库，仓库所有者与 SDD 服务账户不一致。请用仓库所有者账户启动服务，或用服务账户重新克隆仓库。")
+        if "not a git repository" in reason:
+            raise ValueError("repo_path 指向的目录不属于 Git 仓库，请选择已克隆的工作区根目录。")
+        raise ValueError("Git 无法检查工作区，请核对 SDD 服务账户对仓库的访问权限和 Git 配置。")
+    # Only a worktree root prints 'true' followed by an empty prefix.
+    if location != "true":
         raise ValueError("请将 repo_path 配置为 Git 工作区根目录。")
     base = (preferred_base or "").strip()
     if not base:

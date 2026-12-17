@@ -19,11 +19,18 @@ export interface Snapshot {
 }
 export interface Finding {
   id:string; severity:string; reason:string; suggestion:string; pending?:boolean
+  verdict?:string; confidence?:number|null; suppressed?:boolean
   file:string; line?:number; side?:string; quote:string; proof:string; binding:string; behaviors:string[]
   diff?:string[]
 }
-export interface Behavior {id:string; title:string; before:string; after:string; delta:string}
-export interface Report {summary:string; issues:Finding[]; behaviors:Behavior[]; actions:Action[]}
+export interface Behavior {id:string; scenario?:string; title:string; before:string; after:string; delta:string}
+export interface Report {
+  summary:string; issues:Finding[]; behaviors:Behavior[]; actions:Action[]
+  riskLevel?:string; riskScore?:number|null; fallbackTriggered?:boolean
+  coverage?:{
+    checks?:[number,number]; required?:[number,number]; missing?:string[]; suggested?:number; cited?:number
+  }|null
+}
 
 export function recommendation(run:Review) {
   if (run.status==='partial') return '检视不完整，需人工复核'
@@ -37,7 +44,7 @@ export function recommendation(run:Review) {
   }
 }
 export function parseMR(raw:string) {
-  const m = /^https:\/\/([a-z0-9.-]+(?::\d+)?)\/([a-z0-9_][\w.-]*(?:\/[a-z0-9_][\w.-]*)+)\/(?:-\/)?merge_requests\/([1-9]\d{0,9})\/?(?:[?#]\S*)?$/i.exec(raw.trim())
+  const m = /^https:\/\/([a-z0-9.-]+(?::\d+)?)\/([a-z0-9_][\w.-]*(?:\/[a-z0-9_][\w.-]*)+)\/(?:-\/)?merge_requests\/([1-9]\d{0,9})(?:\/diffs)?\/?(?:[?#]\S*)?$/i.exec(raw.trim())
   return m ? {host:m[1],project:m[2],iid:Number(m[3])} : null
 }
 

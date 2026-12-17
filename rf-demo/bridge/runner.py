@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 BACKENDS = ("codeagent", "codex")
 SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
-MR = re.compile(r"/([a-zA-Z0-9_][\w.-]*(?:/[a-zA-Z0-9_][\w.-]*)+)/(?:-/)?merge_requests/([1-9]\d{0,9})/?", re.ASCII)
+MR = re.compile(r"/([a-zA-Z0-9_][\w.-]*(?:/[a-zA-Z0-9_][\w.-]*)+)/(?:-/)?merge_requests/([1-9]\d{0,9})(?:/diffs)?/?", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -116,7 +116,7 @@ async def metadata(cfg, project, iid):
 def review_command(cfg, run, folder, resume):
     args = [cfg.python, "-B", "-u", "review.py", "--mr", str(run["iid"]), "--project", run["project"],
             "--cwd", cfg.repo_path, "--profile", cfg.profile, "--backend", run["backend"],
-            "--fallback-backends", "none", "--strict-exit", "--output", str(folder)]
+            "--fallback-backends", "codeagent,codex", "--strict-exit", "--output", str(folder)]
     return args + (["--resume"] if resume else [])
 
 

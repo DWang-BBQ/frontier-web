@@ -7,6 +7,18 @@ export default defineConfig({
   devtools: false,
   server: {
     fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/review.local.json', '**/.review/**', '**/.sdd/**', '**/.venv/**'] },
+    proxy: {
+      '^/api/sdd(?:[/?]|$)': {
+        target: 'http://127.0.0.1:8765',
+        // Keep Host and Origin paired for the bridge's same-origin checks.
+        changeOrigin: false,
+        bypass(req) {
+          // Never expose the local agent to a LAN client, even with vite --host.
+          const peer = req.socket.remoteAddress
+          if (peer !== '127.0.0.1' && peer !== '::1' && peer !== '::ffff:127.0.0.1') return false
+        },
+      },
+    },
   },
   plugins: [react(), tailwindcss()],
 })

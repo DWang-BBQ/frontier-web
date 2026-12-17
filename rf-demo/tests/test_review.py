@@ -35,7 +35,7 @@ ENGINE = """
 import sys, json, time
 from pathlib import Path
 assert '--mr' in sys.argv and '--cwd' in sys.argv and '--strict-exit' in sys.argv
-assert sys.argv[sys.argv.index('--fallback-backends')+1]=='none'
+assert sys.argv[sys.argv.index('--fallback-backends')+1]=='codeagent,codex'
 folder = Path(sys.argv[sys.argv.index('--output')+1])
 assert not (folder/'review.json').exists()
 assert ('--resume' in sys.argv) == (folder/'state.json').exists()
@@ -100,7 +100,9 @@ class BridgeTest(unittest.TestCase):
 
     def test_links_and_config_boundary(self):
         self.assertEqual(runner.parse_url(REQUEST["merge_url"]+"?tab=diff", HOST, [PROJECT]), (PROJECT, 331))
+        self.assertEqual(runner.parse_url(REQUEST["merge_url"]+"/diffs", HOST, [PROJECT]), (PROJECT, 331))
         for url in ["https://evil.test/group/sub/DPD/merge_requests/331",
+                    REQUEST["merge_url"] + "/unknown",
                     REQUEST["merge_url"] + ";bad", REQUEST["merge_url"].replace("DPD", "../DPD"),
                     REQUEST["merge_url"].replace("DPD", "unknown"), REQUEST["merge_url"].replace("331", "0")]:
             self.assertEqual(self.post(data={**REQUEST, "merge_url": url}).status_code, 400)

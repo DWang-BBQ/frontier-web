@@ -232,6 +232,23 @@ class SddBridgeTest(unittest.TestCase):
         self.assertFalse(sdd_runner.valid_branch_name("sdd/a..b"))
         self.assertTrue(sdd_runner.valid_branch_name("sdd/req-019-ipc"))
 
+    def test_repo_path_requires_the_worktree_root(self):
+        branch, _ = asyncio.run(sdd_runner.git_base_info(str(self.repo)))
+        self.assertEqual(branch, "main")
+        for path in (self.repo / "src", self.repo / ".git"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Git 工作区根目录"):
+                asyncio.run(sdd_runner.git_base_info(str(path)))
+
+    def test_ownership_failure_is_not_a_path_error(self):
+        error = "fatal: detected dubious ownership in repository at '/private/path'"
+        with patch.object(sdd_runner, "_git", return_value=(128, "", error)) as git:
+            result = self.post("", {"project": PROJECT, "attachments": [{"name": "a.md", "text": "需求"}]})
+        self.assertEqual(result.status_code, 400)
+        self.assertIn("仓库所有者", result.json()["detail"])
+        self.assertNotIn("/private/path", result.text)
+        git.assert_awaited_once()
+        self.assertEqual(self.client.get(API).json()["runs"], [])
+
     def test_attachment_only_requirement_and_document_boundaries(self):
         files = [{"name": "a.md", "text": "# 需求说明\n要求一"}, {"name": "b.txt", "text": "补充条件"}]
         for invalid in [[], files * 2, [{"name": "../a.md", "text": "x"}],

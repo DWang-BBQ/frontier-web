@@ -5,7 +5,9 @@ import {exampleAnswer, history, lastDecision, parseMR, recommendation, sample, s
 test('MR form accepts nested projects and ignores tab parameters',()=>{
   const url='https://codehub.example.test/org/project/repo/merge_requests/331'
   assert.deepEqual(parseMR(' '+url+'?tab=changes '),{host:'codehub.example.test',project:'org/project/repo',iid:331})
+  assert.deepEqual(parseMR(url+'/diffs'),{host:'codehub.example.test',project:'org/project/repo',iid:331})
   assert.equal(parseMR(url+'x'),null)
+  assert.equal(parseMR(url+'/unknown'),null)
   assert.equal(parseMR(url.replace('/org','/../org')),null)
   assert.equal(parseMR(url.replace('https','file')),null)
 })

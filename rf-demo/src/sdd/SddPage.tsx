@@ -63,12 +63,15 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
 
   const project = selectedProject && projects.includes(selectedProject) ? selectedProject : (projects[0] ?? '')
   const projInfo = project ? s.data?.projects[project] : undefined
-  const blocked = portable ? '离线模式下可浏览示例。连接本机服务后即可创建任务。'
+  const blocked = portable ? '离线版仅可预览附件。请在本机工作台中启动拆解。'
     : s.loading ? '正在连接本机服务…'
-    : !s.online ? '未连接本机 SDD 服务。'
-    : !projects.length ? '请先在 review.local.json 中配置本机项目。'
-    : !s.data?.git ? '本机服务找不到 git。'
-    : !s.data?.codex ? '本机服务找不到 codex CLI。' : ''
+    : !s.online ? '拆解需要本机 SDD 服务。请启动服务后重新连接。'
+    : !project ? '请先在 review.local.json 中配置本机项目，然后重启服务。'
+    : !projInfo?.valid ? '项目目录不可用，请检查 review.local.json 中的 repo_path。'
+    : !s.data?.git ? '本机服务找不到 Git，请检查安装后重启服务。'
+    : !s.data?.codex ? '本机服务找不到 Codex CLI，请检查安装后重启服务。' : ''
+  const startHint = busy ? '启动中' : reading ? '正在读取附件…'
+    : tooLong ? '需求总长超过 64,000 字' : blocked || (!length ? '请填写需求或上传文件' : '')
 
   async function upload(files: FileList) {
     if (!files.length || reading || busy) return
@@ -85,7 +88,7 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (!length || tooLong || !project || blocked || busy || reading) return
+    if (startHint) return
     setBusy(true); setError('')
     try {
       await s.create({
@@ -194,7 +197,8 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
           {gitMode === 'worktree' ? 'worktree' : baseBranch.trim() || '分支选项'}
         </button>
 
-        <button className="sdd-cta" disabled={!!blocked || !project || !length || tooLong || busy || reading}>
+        <button type="submit" className="sdd-cta" disabled={!!startHint}
+          title={startHint || undefined} aria-describedby={blocked ? 'sdd-connection' : undefined}>
           {busy ? '启动中' : '开始拆解'}
           {busy ? <LoaderCircle size={14} className="sdd-spin"/> : <ArrowRight size={14}/>}
         </button>
@@ -211,6 +215,12 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
       </div>}
     </form>
 
+    {blocked && <div id="sdd-connection" className="sdd-hint" role="status">
+      {s.loading ? <LoaderCircle size={14} className="sdd-spin"/> : <CircleAlert size={14}/>}
+      {blocked}
+      {portable ? <a href="http://127.0.0.1:8765/#sdd" target="_blank" rel="noreferrer">打开本机工作台<ArrowUpRight size={13}/></a>
+        : !s.loading && <button type="button" onClick={s.refresh}>重新连接</button>}
+    </div>}
     {(!!attachments.length || length > 32000) && <p className={tooLong ? 'sdd-error' : 'sdd-hint'} role="status">
       {attachments.length > 0 && attachments.length + ' 个附件 · '}{length.toLocaleString('en-US')} / 64,000 字
       {tooLong ? ' · 已超出上限，请精简' : attachments.length > 0 ? ' · 点击文件名预览，拆解时仅提交提取的文字' : ''}
@@ -220,10 +230,6 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
       Codex 已就绪 · {projInfo.has_feature_dir ? `已发现 ${projInfo.feature_dir}/ 特性知识库` : '将只读检索仓库源码'}
     </p>}
     {error && <p className="sdd-error" role="alert"><CircleAlert size={14}/>{error}</p>}
-    {blocked && <div className="sdd-hint">
-      <span className="sdd-dot"/>{blocked}
-      {!portable && !s.loading && <button type="button" onClick={s.refresh}>重新连接</button>}
-    </div>}
 
     <SddList runs={s.data?.runs ?? []}/>
 
@@ -241,7 +247,8 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
 
     {blocked && <details className="sdd-help">
       <summary>如何连接本机 Codex 服务？</summary>
-      <p>复用 rf-demo 下的 <code>review.local.json</code>（配置 <code>projects.*.repo_path</code>，默认探测 <code>docs/feature</code>）。确保本机已登录 <code>codex</code> 与 <code>git</code>，运行 <code>python -m bridge.service</code> 后打开 <code>http://127.0.0.1:8765/#sdd</code>。</p>
+      <p>在 <code>rf-demo/review.local.json</code> 中将 <code>projects.*.repo_path</code> 设为本机 Git 仓库根目录。确认 Git 可用、Codex 已登录，在 <code>rf-demo</code> 目录运行 <code>python -m bridge.service</code>。</p>
+      <p>{portable ? '服务启动后，在本机工作台重新选择文件。' : '服务启动后，本页会自动重新连接，已选文件会保留。'}</p>
     </details>}
   </div>
 }
