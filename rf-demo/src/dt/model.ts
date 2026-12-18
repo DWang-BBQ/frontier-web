@@ -67,6 +67,10 @@ export interface DtCaseResult {
   expected: string
   actual: string
   observation: string
+  comparison?: {
+    expected: { state: string; description: string }
+    actual: { state: string; description: string }
+  }
   log_excerpt?: string
 }
 
@@ -140,11 +144,13 @@ export function evaluateGate(
   const blockingReasons: string[] = []
   if (total === 0) blockingReasons.push('未执行任何 DT 用例，空结果不能放行')
   if (failed > 0) blockingReasons.push(`${failed} 条 DT 用例失败`)
-  for (const r of rules) {
-    if (r.blocking && !r.passed) blockingReasons.push(`${r.label}未达标（${r.actual}，门限 ${r.threshold}）`)
+  // R1 summarizes failed cases. Keep the rule in the audit table, not in the count twice.
+  const blockingRules = rules.filter(r => r.blocking && !r.passed && !(r.id === 'R1' && failed > 0))
+  for (const r of blockingRules) {
+    blockingReasons.push(`${r.label}未达标（${r.actual}，门限 ${r.threshold}）`)
   }
   const verdict: DtVerdict = blockingReasons.length > 0 ? 'BLOCK' : 'PASS'
-  return { passed, failed, skipped, total, linePct, branchPct, blockingReasons, verdict }
+  return { passed, failed, skipped, total, linePct, branchPct, blockingReasons, blockingRules, verdict }
 }
 
 export function reproCommand(report: DtGateReport, item: DtCaseResult) {
@@ -212,13 +218,17 @@ const blockedSuites: DtSuiteSummary[] = [
 // Highlight only failed, skipped, and key representative cases per suite rather than dumping every passed test.
 const keyCases: DtCaseResult[] = [
   {
-    id: 'DT-004', title: 'WAIT_HW_FREEZE 等待硬件冻结时中断丢失触发超时回退', suite: 'fsm_overdrive',
+    id: 'DT-004', title: '等待硬件冻结超时后，状态机未进入安全旁路', suite: 'fsm_overdrive',
     kind: 'abnormal', status: 'failed', duration_ms: 512, file: 'src/fsm/dpd_fsm.c', line: 210,
     ac_ids: ['AC-002'], cp_ids: ['CP-001'], chip: '8211',
     precondition: 'CHIP_8211；DPD 状态机处于 STATE_WAIT_HW_FREEZE；打桩屏蔽 EV_HW_FROZEN 中断。',
     trigger: '推进系统节拍 5 ms 触发 EV_TIMEOUT 事件，调用 fsm_transition(EV_TIMEOUT)。',
     expected: '状态机安全迁移至 STATE_FALLBACK_BYPASS，调用 trigger_safe_fallback() 并在 5 ms 内恢复可响应。',
     actual: 'STATE_WAIT_HW_FREEZE 缺少 EV_TIMEOUT 分支，状态滞留在 STATE_WAIT_HW_FREEZE（rc=0，fallback_cnt=0）。',
+    comparison: {
+      expected: { state: 'STATE_FALLBACK_BYPASS', description: '5 ms 内切换到安全旁路，恢复响应。' },
+      actual: { state: 'STATE_WAIT_HW_FREEZE', description: '收到超时事件后仍停留在等待态，未触发回退。' },
+    },
     observation: 'fsm_state == STATE_FALLBACK_BYPASS; fallback_cnt == 1; recovery_ms <= 5',
     log_excerpt: `[00:14.208] [TEST] DT-004 start (chip=8211, state=WAIT_HW_FREEZE)
 [00:14.213] [STUB] inject EV_TIMEOUT after 5000us (EV_HW_FROZEN masked)
@@ -298,7 +308,7 @@ export const sampleBlockedDt: DtGateReport = {
   commit_sha: '9f3c21b8e4a0d5c2b19a7e6f4c3d2a1b8e7f6d5c',
   suite: 'full',
   verdict: 'BLOCK',
-  summary: '72 条用例中 1 条核心异常用例失败（WAIT_HW_FREEZE 超时未回退），且增量分支覆盖率 72.5% 低于 75% 红线，门禁已阻断合入。',
+  summary: 'DPD 状态机超时后未回退，增量分支覆盖率还差 2.5 个百分点。',
   started: 0,
   duration_ms: 18400,
   chips: ['8211', '6229'],
@@ -339,7 +349,7 @@ export const samplePassedDt: DtGateReport = {
   ...sampleBlockedDt,
   commit_sha: 'c48e9102a7b4f13d8c9e2a5f6b7d8c9e0a1b2c3d',
   verdict: 'PASS',
-  summary: '已补齐 STATE_WAIT_HW_FREEZE 的 EV_TIMEOUT 安全回退分支，70 条执行用例全部通过，增量覆盖率达标，允许合入。',
+  summary: '超时后 1.2 ms 内切换到安全旁路，70 条已执行用例全部通过。',
   duration_ms: 17900,
   suites: blockedSuites.map(s => s.id === 'fsm_overdrive' ? { ...s, passed: 18, failed: 0, duration_ms: 4410 } : s),
   rules: [
@@ -351,9 +361,11 @@ export const samplePassedDt: DtGateReport = {
   ],
   cases: keyCases.map(c => c.id !== 'DT-004' ? c : {
     ...c,
+    title: '等待硬件冻结超时后，状态机切换到安全旁路',
     status: 'passed',
     duration_ms: 145,
     actual: '触发 EV_TIMEOUT 后在 1.2 ms 内调用 trigger_safe_fallback() 并安全迁移至 STATE_FALLBACK_BYPASS。',
+    comparison: undefined,
     log_excerpt: undefined,
   }),
   coverage: [
@@ -376,11 +388,11 @@ export function buildSimulatedReport(input: {
   suite: DtSuite
   chipTarget?: DtChipTarget
   task?: WorkbenchTask
-  simulateFail: boolean
+  simulateFail?: boolean
 }): DtGateReport {
   const targetKey = input.chipTarget ?? 'all'
   const chips = CHIP_TARGETS[targetKey].chips
-  const shouldBlock = input.simulateFail || (input.task?.id === 'ISS-048' && targetKey !== '6229')
+  const shouldBlock = input.simulateFail ?? (input.task?.id === 'ISS-048' && targetKey !== '6229')
   const template = shouldBlock ? sampleBlockedDt : samplePassedDt
   const byChipSuites = template.suites.filter(s => targetKey === 'all' || s.chips.includes(targetKey))
   const suites = input.suite === 'concurrency'
@@ -388,23 +400,49 @@ export function buildSimulatedReport(input: {
     : input.suite === 'chip_diff'
       ? byChipSuites.filter(s => s.id === 'chip_compat' || s.id === 'fsm_overdrive')
       : byChipSuites
-  const activeSuiteIds = new Set((suites.length ? suites : template.suites).map(s => s.id))
-  const cases = template.cases.filter(c => activeSuiteIds.has(c.suite))
-  const rules = template.rules.map(r => r.id === 'R4'
-    ? { ...r, actual: `${chips.join(' · ')} 已执行`, note: `${chips.join(' 与 ')} 构建及测试桩均零告警通过` }
-    : r)
+  const selectedSuites = suites.map(s => ({ ...s, chips: s.chips.filter(chip => chips.includes(chip)) }))
+  const cases = template.cases.filter(c => selectedSuites.some(s => s.id === c.suite)).map(c => {
+    if (targetKey === 'all') return c
+    return {
+      ...c, chip: targetKey,
+      precondition: c.precondition.replace('CHIP_8211', 'CHIP_' + targetKey),
+      log_excerpt: c.log_excerpt?.replace('chip=8211', 'chip=' + targetKey),
+    }
+  })
+  const coverage = template.coverage.filter(f => selectedSuites.some(s => s.module === f.file))
+  const stats = evaluateGate(cases, coverage, [], selectedSuites)
+  const rules = template.rules.map(r => {
+    switch (r.id) {
+      case 'R1': return {
+        ...r, actual: stats.passed + ' 通过 / ' + stats.failed + ' 失败 / ' + stats.skipped + ' 跳过',
+        passed: stats.failed === 0, note: stats.failed ? r.note : '本次执行的用例全部通过',
+      }
+      case 'R2': return { ...r, actual: stats.linePct + '%', passed: stats.linePct >= 85, note: coverage.length + ' 个变更文件' }
+      case 'R3': return { ...r, actual: stats.branchPct + '%', passed: stats.branchPct >= 75 }
+      case 'R4': return { ...r, label: '目标芯片编译与回归', actual: chips.join(' / ') + ' 已执行', note: '目标芯片构建及测试桩均零告警通过' }
+      default: return r
+    }
+  })
+  const { verdict, blockingReasons } = evaluateGate(cases, coverage, rules, selectedSuites)
+  const branch = input.branch.trim() || 'feature/rf-dt'
+  const summary = verdict === 'PASS'
+    ? stats.passed + ' 条已执行用例全部通过，增量覆盖率达标。'
+    : blockingReasons.join('，') + '。'
+  const logs = template.logs.map(l => {
+    if (l.stage === '环境准备') return { ...l, message: branch + ' @ ' + template.commit_sha.slice(0, 8) + ' · ' + chips.join(' / ') }
+    if (l.stage === '套件执行' && l.level === 'INFO') return { ...l, message: selectedSuites.map(s => s.id).join(' · ') }
+    if (l.stage === '覆盖率汇总') return { ...l, message: '增量行覆盖 ' + stats.linePct + '% · 分支覆盖 ' + stats.branchPct + '%' }
+    if (l.stage === '门禁裁决') return { ...l, message: verdict + ' · ' + summary }
+    return l
+  })
   return {
     ...structuredClone(template),
     id: input.id,
     task_id: input.task?.id ?? '',
-    title: input.task ? `${input.task.title} · DT 门禁` : `${input.branch} · ${SUITE_LABELS[input.suite]}`,
-    branch: input.branch.trim() || 'feature/rf-dt',
-    suite: input.suite,
-    chips,
-    suites: suites.length ? suites : template.suites,
-    rules,
+    title: input.task ? input.task.title + ' · DT 门禁' : branch + ' · ' + SUITE_LABELS[input.suite],
+    branch, suite: input.suite, chips,
+    suites: selectedSuites, rules, coverage, cases, logs, summary, verdict,
     started: Date.now(),
-    cases,
   }
 }
 

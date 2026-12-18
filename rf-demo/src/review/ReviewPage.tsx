@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Download, GitPullRequest, Link2, LoaderCircle, RotateCcw, Square } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Download, GitPullRequest, Hash, Link2, LoaderCircle, RotateCcw, Square } from 'lucide-react'
 import { useClock } from '../useClock'
 import type { WorkbenchTask } from '../data'
 import { agents, parseMR, sample, sampleReport, states, type Backend, type Review } from './model'
 import { api, portable, type Reviews } from './api'
 import { ReportView } from './ReportView'
+import { LaunchComposer } from '../ComposerFrame'
 import { RevisionTrace } from './RevisionTrace'
 import { saveFile } from '../reports'
 import './review.css'
@@ -64,16 +65,19 @@ function StartReview({service:s,tasks,initial}:{service:Reviews;tasks:WorkbenchT
     } catch (err) {fail((err as Error).message)}
     finally {wait(false)}
   }
-  return <div className="rv rv-entry planning">
+  return <div className="rv rf-launch-page">
     <header className="workflow-lead">
       <div><p>Code Review</p><h1>每一次提交，<strong>都值得推敲<span>。</span></strong></h1></div>
       <RevisionTrace/>
     </header>
-    <form onSubmit={submit} className="rv-input">
-      <label><Link2 size={20}/><input aria-label="CodeHub MR 链接" autoComplete="off" spellCheck={false} value={url}
-        onChange={e=>{edit(e.target.value);fail('')}} placeholder="粘贴 CodeHub MR 链接…"/></label>
-      <div className="rv-form-tools">
-        <label className="rv-select"><img src="/frontier.svg" alt=""/>{backend?agents[backend]:'选择 Agent'}<ChevronDown size={13}/>
+    <form onSubmit={submit} className="rf-launch">
+      <LaunchComposer icon={<Link2 size={18}/>} action={busy?'读取版本':'开始检视'}
+        disabled={!!blocked || !!issue || !mr} busy={busy} hint={blocked || issue || undefined}>
+        <input aria-label="CodeHub MR 链接" autoComplete="off" spellCheck={false} value={url}
+          onChange={e=>{edit(e.target.value);fail('')}} placeholder="粘贴 CodeHub MR 链接…"/>
+      </LaunchComposer>
+      <div className="rf-launch-tools">
+        <label className="rf-option"><img src="/frontier.svg" alt=""/>{backend?agents[backend]:'选择 Agent'}<ChevronDown size={13}/>
           <select value={backend||''} aria-label="检视 Agent" onChange={e=>{
             choose(e.target.value)
             try {localStorage.setItem('frontier.rf.review.agent',e.target.value)} catch { /* session only */ }
@@ -83,13 +87,12 @@ function StartReview({service:s,tasks,initial}:{service:Reviews;tasks:WorkbenchT
             <option disabled>DeepSeekHarness · 暂未接入</option>
           </select>
         </label>
-        <label className="rv-select">{ticket||'关联工单'}<ChevronDown size={13}/>
+        <label className="rf-option"><Hash size={15}/>{ticket||'关联工单'}<ChevronDown size={13}/>
           <select aria-label="关联工单" value={ticket} onChange={e=>setTicket(e.target.value)}>
             <option value="">不关联工单</option>
             {tasks.map(t=><option key={t.id} value={t.id}>{t.id} · {t.title}</option>)}
           </select>
         </label>
-        <button className="rv-primary" disabled={!!blocked || !!issue || !mr || busy}>{busy?'读取版本':'开始检视'}{busy?<LoaderCircle size={16} className="rv-spin"/>:<ArrowRight size={16}/>}</button>
       </div>
     </form>
     {mr&&!issue&&<p className="rv-hint"><GitPullRequest size={15}/>{mr.project} !{mr.iid}{profile?' · '+profile:''}</p>}

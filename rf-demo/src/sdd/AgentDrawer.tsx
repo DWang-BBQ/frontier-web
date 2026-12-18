@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, ArrowUpRight, Copy, X } from 'lucide-react'
+import { ArrowUpRight, Copy, X } from 'lucide-react'
+import { ThreadDock } from '../ThreadDock'
 import { STEP_META, blockingQuestions, currentReview, type ChatMode, type SddRevision, type SddRun, type SddStep } from './model'
 
 const SUGGESTIONS: Record<SddStep, Record<ChatMode, string[]>> = {
@@ -87,8 +88,8 @@ export function AgentDrawer({
     ? blockers.map(q => `回复 ${q.id}：采用「${q.default_assumption}」`)
     : SUGGESTIONS[step][mode]
 
-  return <aside className="sdd-drawer" aria-label="与 Codex 交流或修订">
-    <header className="sdd-drawer-head">
+  return <aside className="sdd-drawer rf-thread" aria-label="与 Codex 交流或修订">
+    <header className="rf-thread-head">
       <img src="/frontier.svg" alt=""/>
       <strong>{demo ? 'Codex 示例' : 'Codex'}</strong>
       <span>{meta.label} · v{run.steps[step].version}</span>
@@ -104,7 +105,7 @@ export function AgentDrawer({
     </div>}
 
     <div className="sdd-drawer-log" ref={listRef} role="log">
-      {!turns.length && !busy && <div className="sdd-welcome">
+      {!turns.length && !busy && <div className="rf-thread-welcome">
         <h3>{question ? question.question : mode === 'revise' ? '想调整哪里？' : '想确认哪一点？'}</h3>
         <p>{mode === 'ask' ? '可以追问依据、影响范围或验证方法。'
           : question ? '可以采用默认假设，也可以改写下方答复。'
@@ -117,10 +118,10 @@ export function AgentDrawer({
 
       {turns.length > 0 && <div className="sdd-turns">
         {turns.map(t => <div key={t.id}>
-          <div className="sdd-turn-q">{t.prompt}</div>
-          <div className="sdd-turn-a">
-            <div className="sdd-turn-meta">
-              <span>{t.mode === 'revise' ? '修订' : '追问'} · v{t.version_after}</span>
+          <div className="rf-thread-question">{t.prompt}</div>
+          <div className="rf-thread-answer">
+            <div className="rf-thread-author">
+              <img src="/frontier.svg" alt=""/><span>{t.mode === 'revise' ? '修订' : '追问'} · v{t.version_after}</span>
               <button type="button" title="复制答复" aria-label="复制答复" onClick={() => copy(t.answer)}><Copy size={12}/></button>
             </div>
             {t.answer}
@@ -134,31 +135,14 @@ export function AgentDrawer({
       {error && <p role="alert" className="sdd-error">{error}</p>}
     </div>
 
-    <footer className="sdd-drawer-foot">
-      <div className="sdd-composer">
-        <textarea ref={inputRef} rows={2} maxLength={4000} aria-label="向 Codex 发送指令"
-          value={draft} onChange={e => setDraft(e.target.value)}
-          placeholder={mode === 'revise' ? `输入对${scope || meta.label}的修订意见…` : `追问${scope || meta.label}的细节或依据…`}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              submit(draft)
-            }
-          }}/>
-        <div className="sdd-composer-bar">
-          <div className="sdd-mode-pair" role="group" aria-label="交互模式">
-            <button type="button" aria-pressed={mode === 'ask'} disabled={busy} onClick={() => setMode('ask')}>追问</button>
-            <button type="button" aria-pressed={mode === 'revise'} disabled={busy} onClick={() => setMode('revise')}>修订</button>
-          </div>
-          <button type="button" className="sdd-send" disabled={busy || !draft.trim() || tooLong} aria-label="发送" onClick={() => submit(draft)}>
-            <ArrowUp size={15}/>
-          </button>
-        </div>
-      </div>
-      <p className="sdd-composer-note">
-        {tooLong ? '含当前条目在内，指令限 4,000 字，请精简。'
-          : demo ? '离线示例 · 修改保存在本机浏览器' : mode === 'revise' ? '修订上游后将自动标示下游需同步' : '只读追问 · 不改动当前文档或分支'}
-      </p>
-    </footer>
+    <ThreadDock<ChatMode> modes={{ask: '追问', revise: '修订'}} modeLabel="交互模式" mode={mode} onMode={setMode}
+      inputRef={inputRef} label="向 Codex 发送指令" maxLength={4000} invalid={tooLong}
+      value={draft} onChange={setDraft} onSubmit={submit} busy={busy}
+      snippets={starters.length ? starters : question ? [question.default_assumption, '请同步更新相关验收条件'] : ['补充检视依据', '补充异常路径及对应测试']}
+      placeholder={mode === 'revise' ? '描述要修订的内容…' : '追问细节或依据…'}
+      hint={tooLong ? '含当前条目在内，指令限 4,000 字'
+        : demo ? '离线示例 · 保存在本机'
+        : mode === 'ask' ? '只读，不修改文档或代码'
+        : step === 'code' ? '将修改当前开发分支' : '修订后需同步下游步骤'}/>
   </aside>
 }

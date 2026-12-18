@@ -1,17 +1,19 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowLeft, ArrowUpRight, ChevronDown, ChevronRight, CircleAlert, CircleCheck,
-  Copy, Cpu, Download, GitBranch, Play, RotateCcw, Search, ShieldAlert, ShieldCheck, Terminal,
+  ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, ChevronRight, CircleAlert, CircleCheck,
+  Copy, Cpu, Download, GitBranch, Hash, Layers, SlidersHorizontal, RotateCcw, Search, ShieldAlert, ShieldCheck, Terminal,
 } from 'lucide-react'
 import type { WorkbenchTask } from '../data'
 import { saveFile } from '../reports'
+import { LaunchComposer } from '../ComposerFrame'
 import { DtGateTrace } from './DtGateTrace'
 import {
   CHIP_TARGETS, KIND_LABELS, STATUS_LABELS, SUITE_LABELS, VERDICT_LABELS,
   buildSimulatedReport, evaluateGate, loadDtReports, renderDtMarkdown, reproCommand,
   sampleBlockedDt, samplePassedDt, saveDtReports,
-  type DtChipTarget, type DtGateReport, type DtSuite,
+  type DtCaseResult, type DtChipTarget, type DtGateReport, type DtSuite,
 } from './model'
+import '../development.css'
 import './dt.css'
 
 export function DtList({ reports, center = false }: { reports: DtGateReport[]; center?: boolean }) {
@@ -20,7 +22,7 @@ export function DtList({ reports, center = false }: { reports: DtGateReport[]; c
   const limit = center ? 3 : 5
   return <section className={'dt dt-list' + (center ? ' center' : '')}>
     <header>
-      <h2>{center ? 'DT 门禁' : '最近的门禁执行'}</h2>
+      <h2>{center ? 'DT 门禁' : '最近的门禁报告'}</h2>
       {reports.length > limit && <button type="button" onClick={() => setAll(!all)}>{all ? '收起' : '查看全部 ' + reports.length}<ChevronDown size={13}/></button>}
     </header>
     {reports.slice(0, all ? undefined : limit).map(r => {
@@ -54,7 +56,7 @@ function StartDt({ tasks, initial, reports, onLaunch }: StartProps) {
   const [suite, setSuite] = useState<DtSuite>('full')
   const [chipTarget, setChipTarget] = useState<DtChipTarget>('all')
   const [branch, setBranch] = useState(() => initial === 'ISS-048' || (!initial && tasks[2]?.id === 'ISS-048') ? 'fix/dpd-timeout' : 'feature/rf-dt-gate')
-  const [simulateFail, setSimulateFail] = useState(false)
+  const [outcome, setOutcome] = useState('auto')
 
   const selectedTask = tasks.find(t => t.id === ticket)
 
@@ -68,31 +70,29 @@ function StartDt({ tasks, initial, reports, onLaunch }: StartProps) {
       suite,
       chipTarget,
       task: selectedTask,
-      simulateFail,
+      simulateFail: outcome === 'auto' ? undefined : outcome === 'block',
     })
     onLaunch(report)
   }
 
-  return <div className="dt dt-entry">
+  return <div className="dt rf-launch-page">
     <header className="workflow-lead">
       <div>
         <p>DT 门禁</p>
-        <h1>每次合入，<strong>都有回归兜底<span>。</span></strong></h1>
+        <h1>回归有据，<strong>合入有底<span>。</span></strong></h1>
       </div>
       <DtGateTrace/>
     </header>
 
-    <form onSubmit={submit} className="dt-form">
-      <label className="dt-branch-input">
-        <GitBranch size={18}/>
+    <form onSubmit={submit} className="rf-launch">
+      <LaunchComposer icon={<GitBranch size={18}/>} action="模拟执行" disabled={!branch.trim()}>
         <input type="text" aria-label="测试分支或提交" value={branch}
           onChange={e => setBranch(e.target.value)}
-          placeholder="输入待检分支、提交或用例范围，例如 fix/dpd-timeout…"/>
-      </label>
-
-      <div className="dt-form-tools">
-        <label className="dt-select">
-          {SUITE_LABELS[suite]}
+          placeholder="输入待检分支或提交，如 fix/dpd-timeout"/>
+      </LaunchComposer>
+      <div className="rf-launch-tools">
+        <label className="rf-option">
+          <Layers size={15}/>{SUITE_LABELS[suite]}
           <ChevronDown size={13}/>
           <select aria-label="DT 套件范围" value={suite} onChange={e => setSuite(e.target.value as DtSuite)}>
             {(Object.keys(SUITE_LABELS) as DtSuite[]).map(k =>
@@ -100,8 +100,8 @@ function StartDt({ tasks, initial, reports, onLaunch }: StartProps) {
           </select>
         </label>
 
-        <label className="dt-select">
-          <Cpu size={13}/>
+        <label className="rf-option">
+          <Cpu size={15}/>
           {CHIP_TARGETS[chipTarget].label}
           <ChevronDown size={13}/>
           <select aria-label="目标芯片平台" value={chipTarget} onChange={e => setChipTarget(e.target.value as DtChipTarget)}>
@@ -110,8 +110,8 @@ function StartDt({ tasks, initial, reports, onLaunch }: StartProps) {
           </select>
         </label>
 
-        <label className="dt-select">
-          {ticket || '关联工单'}
+        <label className="rf-option">
+          <Hash size={15}/>{ticket || '关联工单'}
           <ChevronDown size={13}/>
           <select aria-label="关联工单" value={ticket} onChange={e => {
             const next = e.target.value
@@ -125,20 +125,22 @@ function StartDt({ tasks, initial, reports, onLaunch }: StartProps) {
           </select>
         </label>
 
-        <label className="dt-check">
-          <input type="checkbox" checked={simulateFail} onChange={e => setSimulateFail(e.target.checked)}/>
-          模拟阻断失败
+        <label className="rf-option">
+          <SlidersHorizontal size={15}/>{outcome === 'auto' ? '跟随工单' : outcome === 'block' ? '模拟阻断' : '模拟通过'}
+          <ChevronDown size={13}/>
+          <select aria-label="模拟结果" value={outcome} onChange={e => setOutcome(e.target.value)}>
+            <option value="auto">跟随工单</option>
+            <option value="block">模拟阻断</option>
+            <option value="pass">模拟通过</option>
+          </select>
         </label>
 
-        <button type="submit" className="dt-cta" disabled={!branch.trim()}>
-          <Play size={13}/>启动门禁
-        </button>
       </div>
     </form>
 
     <p className="dt-hint">
       <CircleCheck size={14}/>
-      独立 DT 门禁工作台（模拟执行模式）· 聚焦失败阻断、套件汇总与覆盖率红线，不平铺冗长通过清单 · 已预留本机门禁 API 接入位
+      当前使用示例数据，不会实际运行测试或阻止合入。
     </p>
 
     <DtList reports={reports}/>
@@ -149,7 +151,7 @@ function StartDt({ tasks, initial, reports, onLaunch }: StartProps) {
         <ShieldAlert size={16}/><code>{sampleBlockedDt.task_id}</code>
         <span>
           <strong>{sampleBlockedDt.title}</strong>
-          <small>{sampleBlockedDt.branch} · 5 个套件 72 条用例 · 1 项阻断失败 · 分支覆盖 72.5%（红线 75%）</small>
+          <small>{sampleBlockedDt.branch} · 1 条用例失败 · 分支覆盖 72.5%</small>
         </span>
         <span>查看示例<ArrowUpRight size={15}/></span>
       </a>
@@ -167,14 +169,88 @@ interface ReportProps {
   visit: (page: 'review' | 'graphify', taskId: string) => void
 }
 
+function Behavior({ item, side }: { item: DtCaseResult; side: 'expected' | 'actual' }) {
+  const detail = item.comparison?.[side]
+  return <div>
+    <small>{side === 'expected' ? '预期' : '实际'}</small>
+    {detail && <code>{detail.state}</code>}
+    <p>{detail?.description ?? item[side]}</p>
+  </div>
+}
+
+function CaseEvidence({ log }: { log: string }) {
+  const diagnostic = log.match(/\[([\d:.]+)\] \[DIAG\] (\w+\(\)) call_count = (\d+) \(expected (\d+)\)/)
+  return <details className="dt-proof">
+    <summary>
+      {diagnostic && <>
+        <time>{diagnostic[1]}</time><code>{diagnostic[2]}</code>
+        <span>调用次数 <b>{diagnostic[3]}</b>　预期 {diagnostic[4]} 次</span>
+      </>}
+      <span>查看日志 <ChevronDown size={13}/></span>
+    </summary>
+    <pre>{log}</pre>
+  </details>
+}
+
+function FailedCase({ item, initial, report, copy, visit, onCoverage }: Pick<ReportProps, 'report' | 'copy' | 'visit'> & {
+  item: DtCaseResult; initial: boolean; onCoverage: () => void
+}) {
+  const [open, setOpen] = useState(initial)
+  const [steps, setSteps] = useState(false)
+  const location = item.file + ':' + item.line
+  const hasGap = report.coverage.some(f => f.file === item.file && f.missing_branches.length > 0)
+  return <article className="dt-failure">
+    <div className="dt-failure-head">
+      <button type="button" className="dt-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span>用例失败 <code>{item.id}</code></span>
+        <strong>{item.title}</strong>
+        <ChevronDown size={14}/>
+      </button>
+      <button type="button" className="dt-path-btn" title="复制文件位置" onClick={() => copy(location, '已复制文件位置')}>
+        <code>{location}</code><Copy size={12}/>
+      </button>
+    </div>
+    {open && <div className="dt-failure-body">
+      <div className="dt-failure-meta">
+        <code>{item.suite}</code><span>芯片 {item.chip}</span>
+        {item.ac_ids.length > 0 && <span>验收 {item.ac_ids.join(', ')}</span>}
+        <span>{item.duration_ms} ms</span>
+      </div>
+      <div className="dt-diff-grid">
+        <Behavior item={item} side="expected"/>
+        <ArrowRight size={22} strokeWidth={1.4}/>
+        <Behavior item={item} side="actual"/>
+      </div>
+      {item.log_excerpt && <CaseEvidence log={item.log_excerpt}/>}
+      <div className="dt-failure-actions">
+        <button type="button" className="primary" onClick={() => copy(reproCommand(report, item), '已复制单用例复现命令')}>
+          <Terminal size={14}/>复制复现命令
+        </button>
+        <button type="button" aria-expanded={steps} onClick={() => setSteps(!steps)}>测试步骤<ChevronDown size={13}/></button>
+        {report.id === 'example'
+          ? <a href="#graphify/example">查看影响范围<ArrowUpRight size={13}/></a>
+          : <button type="button" onClick={() => visit('graphify', report.task_id)}>打开 Graphify<ArrowUpRight size={13}/></button>}
+        <button type="button" onClick={() => visit('review', report.task_id)}>打开 Review<ArrowUpRight size={13}/></button>
+      </div>
+      {steps && <dl className="dt-kv">
+        <dt>前置条件</dt><dd>{item.precondition}</dd>
+        <dt>触发序列</dt><dd>{item.trigger}</dd>
+        {item.comparison && <><dt>预期行为</dt><dd>{item.expected}</dd><dt>实际结果</dt><dd>{item.actual}</dd></>}
+        <dt>断言条件</dt><dd><code>{item.observation}</code></dd>
+        {hasGap && <><dt>覆盖率</dt><dd><button type="button" onClick={onCoverage}>查看缺失分支<ArrowUpRight size={13}/></button></dd></>}
+      </dl>}
+    </div>}
+  </article>
+}
+
 function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, copy, visit }: ReportProps) {
   const stats = useMemo(() => evaluateGate(report.cases, report.coverage, report.rules, report.suites), [report])
   const failedCases = useMemo(() => report.cases.filter(c => c.status === 'failed'), [report.cases])
   const skippedCases = useMemo(() => report.cases.filter(c => c.status === 'skipped'), [report.cases])
-  const failedRules = useMemo(() => report.rules.filter(r => !r.passed), [report.rules])
+  const coverageSection = useRef<HTMLDivElement>(null)
 
   const [tab, setTab] = useState<'blockers' | 'suites' | 'logs'>(
-    () => (failedCases.length || failedRules.length ? 'blockers' : 'suites'),
+    () => (stats.blockingReasons.length || report.verdict === 'ERROR' ? 'blockers' : 'suites'),
   )
   const [openSuite, setOpenSuite] = useState(() => report.suites.find(s => s.failed > 0)?.id ?? '')
   const [suiteQuery, setSuiteQuery] = useState('')
@@ -199,13 +275,17 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
   }, [report.logs, logLevel, logQuery])
 
   const blocked = report.verdict !== 'PASS'
+  function showCoverage() {
+    setTab('suites')
+    requestAnimationFrame(() => coverageSection.current?.scrollIntoView({ block: 'start' }))
+  }
 
   return <div className="dt dt-detail">
     <div className="dt-toolbar">
       <a href="#dt"><ArrowLeft size={15}/>全部门禁</a>
       <span>{demo ? '离线示例' : '模拟执行'}</span>
       {demo ? <button type="button" onClick={onToggleDemoState}>
-        <RotateCcw size={13}/>{demoPassed ? '切回阻断示例' : '预览修复后通过态'}
+        <RotateCcw size={13}/>{demoPassed ? '查看阻断示例' : '查看修复后'}
       </button> : <button type="button" onClick={onRerun}><RotateCcw size={13}/>重新执行</button>}
       <details className="dt-menu">
         <summary><Download size={14}/>导出<ChevronDown size={12}/></summary>
@@ -216,128 +296,74 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
       </details>
     </div>
 
-    <header className="dt-hero">
+    <header className="dt-hero" data-verdict={report.verdict}>
       <div className="dt-hero-main">
-        <div className="dt-kicker">
+        <div className="dt-kicker" title={report.title}>
           {blocked ? <ShieldAlert size={15}/> : <ShieldCheck size={15}/>}
           <span>{report.project}</span>
-          <code>{report.branch} @ {report.commit_sha.slice(0, 8)}</code>
+          <code>{report.branch}　{report.commit_sha.slice(0, 8)}</code>
           {report.task_id && <code>{report.task_id}</code>}
-          <span>{report.chips.join(' / ')}</span>
         </div>
-        <h1>{report.title}</h1>
-        <p className="dt-verdict">
-          <strong data-verdict={report.verdict}>{VERDICT_LABELS[report.verdict]}</strong>
-          {report.summary}
-        </p>
+        <h1>{report.verdict === 'BLOCK' ? '暂缓合入' : VERDICT_LABELS[report.verdict]}<span>。</span></h1>
+        <p>{report.summary}</p>
       </div>
-
       <dl className="dt-metrics">
-        <div>
-          <dt>用例通过</dt>
-          <dd data-bad={stats.failed > 0 || undefined}>{stats.passed}<small> / {stats.total}</small></dd>
-          <span className="dt-metric-sub" data-bad={stats.failed > 0 || undefined}>
-            {stats.failed > 0 ? `${stats.failed} 失败` : '零失败'}{stats.skipped > 0 ? ` · ${stats.skipped} 跳过` : ''}
-          </span>
-        </div>
-        <div>
-          <dt>增量行覆盖</dt>
-          <dd data-bad={stats.linePct < 85 || undefined}>{stats.linePct}%</dd>
-          <span className="dt-metric-sub">红线 ≥ 85%</span>
-        </div>
-        <div>
-          <dt>增量分支覆盖</dt>
-          <dd data-bad={stats.branchPct < 75 || undefined}>{stats.branchPct}%</dd>
-          <span className="dt-metric-sub" data-bad={stats.branchPct < 75 || undefined}>
-            {stats.branchPct < 75 ? '低于 75% 红线' : '红线 ≥ 75%'}
-          </span>
-        </div>
-        <div>
-          <dt>执行耗时</dt>
-          <dd>{(report.duration_ms / 1000).toFixed(1)}<small>s</small></dd>
-          <span className="dt-metric-sub">{report.suites.length} 个套件</span>
-        </div>
+        <div><dt>用例通过</dt><dd>{stats.passed}<small> / {stats.total}</small></dd></div>
+        <div><dt>分支覆盖</dt><dd data-bad={stats.blockingRules.some(r => r.id === 'R3')}>
+          {stats.branchPct}<small>%</small>
+        </dd></div>
+        <div><dt>执行耗时</dt><dd>{(report.duration_ms / 1000).toFixed(1)}<small> s</small></dd></div>
       </dl>
     </header>
 
-    <div className="dt-tabs" role="tablist" aria-label="门禁视图">
-      <button type="button" role="tab" aria-selected={tab === 'blockers'} onClick={() => setTab('blockers')}>
-        阻断与异常 <b>{failedCases.length + failedRules.length}</b>
-      </button>
-      <button type="button" role="tab" aria-selected={tab === 'suites'} onClick={() => setTab('suites')}>
-        套件与覆盖率 <b>{report.suites.length}</b>
-      </button>
-      <button type="button" role="tab" aria-selected={tab === 'logs'} onClick={() => setTab('logs')}>
-        执行日志 <b>{report.logs.length}</b>
-      </button>
+    <div className="dev-bar">
+      <div className="dev-tabs" role="group" aria-label="门禁视图">
+        <button type="button" aria-pressed={tab === 'blockers'} onClick={() => setTab('blockers')}>
+          阻断原因 <small>{stats.blockingReasons.length}</small>
+        </button>
+        <button type="button" aria-pressed={tab === 'suites'} onClick={() => setTab('suites')}>
+          套件与覆盖率 <small>{report.suites.length}</small>
+        </button>
+        <button type="button" aria-pressed={tab === 'logs'} onClick={() => setTab('logs')}>
+          执行日志 <small>{report.logs.length}</small>
+        </button>
+      </div>
+      <div className="dt-totals">{report.chips.join(' / ')}<span>{stats.failed} 失败 · {stats.skipped} 跳过</span></div>
     </div>
 
     {tab === 'blockers' && <section className="dt-panel">
-      {!failedCases.length && !failedRules.length ? <div className="dt-pass-box">
-        <CircleCheck size={18}/>
-        <div>
-          <strong>无阻断项，全部门禁红线已满足</strong>
-          <p>{report.suites.length} 个套件共 {stats.passed} 条执行用例全部通过，增量行覆盖 {stats.linePct}%、分支覆盖 {stats.branchPct}%，可继续推进合入或单板验证。</p>
-        </div>
-      </div> : <>
-        {failedCases.map(c => {
-          const hasCovGap = report.coverage.some(f => f.file === c.file && f.missing_branches.length > 0)
-          return <article key={c.id} className="dt-failure">
-            <div className="dt-failure-head">
-              <span className="dt-badge-bad">失败阻断</span>
-              <code>{c.id}</code>
-              <h2>{c.title}</h2>
-              <button type="button" className="dt-path-btn" onClick={() => copy(`${c.file}:${c.line}`, '已复制文件位置')}>
-                <code>{c.file}:{c.line}</code><Copy size={12}/>
-              </button>
-            </div>
-            <p className="dt-failure-meta">
-              套件 {c.suite} · 芯片 {c.chip} · 耗时 {c.duration_ms}ms
-              {c.ac_ids.length > 0 && ` · 验收 ${c.ac_ids.join(', ')}`}
-            </p>
-            <div className="dt-diff-grid">
-              <div><small>预期行为（Expected）</small><p>{c.expected}</p></div>
-              <div className="actual"><small>实际结果（Actual）</small><p>{c.actual}</p></div>
-            </div>
-            <dl className="dt-kv">
-              <dt>前置条件</dt><dd>{c.precondition}</dd>
-              <dt>触发序列</dt><dd>{c.trigger}</dd>
-              <dt>断言条件</dt><dd><code>{c.observation}</code></dd>
-            </dl>
-            {c.log_excerpt && <pre className="dt-excerpt">{c.log_excerpt}</pre>}
-            <div className="dt-failure-actions">
-              <button type="button" className="primary" onClick={() => copy(reproCommand(report, c), '已复制单用例复现命令')}>
-                <Terminal size={13}/>复制单测复现命令
-              </button>
-              {hasCovGap && <button type="button" onClick={() => setTab('suites')}>查看缺失分支</button>}
-              <button type="button" onClick={() => visit('review', report.task_id)}>前往 Review 核对<ArrowUpRight size={13}/></button>
-              <button type="button" onClick={() => visit('graphify', report.task_id)}>查 Graphify 影响面<ArrowUpRight size={13}/></button>
-            </div>
-          </article>
-        })}
-
-        {failedRules.filter(r => r.id !== 'R1').length > 0 && <div className="dt-sec">
-          <h3>其他未达标门禁规则</h3>
-          <div className="dt-rule-list">
-            {failedRules.filter(r => r.id !== 'R1').map(r => <div key={r.id} className="dt-rule-row bad">
-              <code>{r.id}</code>
-              <div><strong>{r.label}</strong><p>{r.note}</p></div>
-              <span className="dt-rule-val">{r.actual} <small>门限 {r.threshold}</small></span>
-            </div>)}
+      {!blocked && !stats.blockingReasons.length && <p className="dt-pass-box">
+        <CircleCheck size={17}/>所有阻断规则均已通过，增量行覆盖 {stats.linePct}%，分支覆盖 {stats.branchPct}%。
+      </p>}
+      {report.verdict === 'ERROR' && <p className="dt-empty">执行异常，请查看执行日志。</p>}
+      {!stats.total && <p className="dt-empty">未执行任何用例，无法放行。</p>}
+      {failedCases.map((c, i) => <FailedCase key={c.id} item={c} initial={i === 0}
+        report={report} copy={copy} visit={visit} onCoverage={showCoverage}/>)}
+      {stats.failed > failedCases.length && <p className="dt-empty">另有 {stats.failed - failedCases.length} 条失败用例未提供明细。</p>}
+      {stats.blockingRules.map(r => {
+        const coverage = r.id === 'R2' || r.id === 'R3'
+        const threshold = r.threshold.replace(/^≥\s*/, '').replace(/\.0%$/, '%')
+        return <details className="dt-failure" key={r.id}>
+          <summary className="dt-toggle">
+            <span>{coverage ? '覆盖不足' : '规则阻断'} <code>{r.id}</code></span>
+            <strong>{r.label}{coverage ? '低于 ' + threshold + ' 的门限' : '未达标'}</strong>
+            <small>{r.actual} / {threshold}</small><ChevronDown size={14}/>
+          </summary>
+          <div className="dt-failure-body dt-rule-detail">
+            {r.note}
+            {coverage && <button type="button" onClick={showCoverage}>查看缺失分支<ArrowUpRight size={13}/></button>}
           </div>
-        </div>}
-      </>}
-
-      {skippedCases.length > 0 && <div className="dt-sec">
-        <h3>按策略跳过的用例（留痕 · {stats.skipped} 条）</h3>
-        <div className="dt-rule-list">
-          {skippedCases.map(c => <div key={c.id} className="dt-rule-row">
-            <code>{c.id}</code>
-            <div><strong>{c.title}</strong><p>{c.trigger}</p></div>
-            <span className="dt-rule-val">{c.chip}<small>{c.suite}</small></span>
-          </div>)}
-        </div>
-      </div>}
+        </details>
+      })}
+      {stats.skipped > 0 && <details className="dt-skips">
+        <summary><ChevronDown size={13}/>按策略跳过的用例 <code>{stats.skipped}</code></summary>
+        {skippedCases.map(c => <div key={c.id} className="dt-rule-row">
+          <code>{c.id}</code>
+          <div><strong>{c.title}</strong><p>{c.trigger}</p></div>
+          <span className="dt-rule-val">{c.chip}<small>{c.suite}</small></span>
+        </div>)}
+        {stats.skipped > skippedCases.length && <p className="dt-sec-sub">另有 {stats.skipped - skippedCases.length} 条跳过用例仅提供了套件统计。</p>}
+      </details>}
     </section>}
 
     {tab === 'suites' && <section className="dt-panel">
@@ -345,7 +371,7 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
         <div className="dt-sec-bar">
           <div>
             <h3>套件执行汇总</h3>
-            <p className="dt-sec-sub">按模块套件聚合统计，默认折叠全部通过的常规用例；点击套件可按需查看失败或关键代表用例。</p>
+            <p className="dt-sec-sub">{report.title} · {SUITE_LABELS[report.suite]}</p>
           </div>
           <label className="dt-search dt-search-sm">
             <Search size={14}/>
@@ -397,7 +423,7 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
                   </div>)}
                 </div>}
                 {hiddenPassed > 0 && <p className="dt-folded-note">
-                  其余 {hiddenPassed} 条常规通过用例已折叠（完整明细请通过右上角导出 <code>dt-summary.json</code> 查阅）。
+                  其余 {hiddenPassed} 条通过用例仅提供了汇总数据。
                 </p>}
               </div>}
             </article>
@@ -418,7 +444,7 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
         </div>
       </div>
 
-      <div className="dt-sec">
+      <div ref={coverageSection} className="dt-sec">
         <h3>变更文件增量覆盖率</h3>
         <div className="dt-cov-list">
           {report.coverage.map(f => {
@@ -513,7 +539,7 @@ export function DtPage({ id, tasks, initial, copy, visit, reports: externalRepor
   const demo = id === 'example'
   const report = demo ? (demoPassed ? samplePassedDt : sampleBlockedDt) : reports.find(r => r.id === id)
   if (!report) {
-    return <div className="dt dt-entry">
+    return <div className="dt rf-launch-page">
       <a href="#dt" className="dt-ghost"><ArrowLeft size={15}/>全部门禁</a>
       <p className="dt-hint">找不到这次 DT 门禁报告，可能已在本地清理。</p>
     </div>

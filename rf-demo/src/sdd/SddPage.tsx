@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, ChevronRight,
   CircleAlert, CircleCheck, CodeXml, Copy, Download, GitBranch,
-  LoaderCircle, RefreshCw, RotateCcw, SlidersHorizontal, Square, Paperclip, X,
+  LoaderCircle, RefreshCw, RotateCcw, SlidersHorizontal, Square, Plus, Hash, Layers, X,
   BookOpenText, Braces, Ellipsis, FileText, ListChecks, ListTree, PanelsTopLeft,
 } from 'lucide-react'
 import type { WorkbenchTask } from '../data'
@@ -18,6 +18,7 @@ import { addAttachments, DOCUMENTS, MAX_CHARS, requirementLength, TEXT_FILES, ty
 import { extractDocument, loadExampleSdd, portable, resetExampleSdd, saveExampleSdd, sddApi, sddRequest, type SddService } from './api'
 import { StepContent } from './StepContent'
 import { DesignReviewPanel } from './DesignReview'
+import { LaunchComposer } from '../ComposerFrame'
 import { AgentDrawer } from './AgentDrawer'
 import { SddTrace } from './SddTrace'
 import './sdd.css'
@@ -108,8 +109,8 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
     }
   }
 
-  return <div className="sdd sdd-entry">
-    <header className="sdd-entry-head workflow-lead">
+  return <div className="sdd rf-launch-page">
+    <header className="workflow-lead">
       <div>
         <p>SDD 开发</p>
         <h1>先定规格，<strong>再落代码<span>。</span></strong></h1>
@@ -117,7 +118,7 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
       <SddTrace/>
     </header>
 
-    <form onSubmit={submit} className={'sdd-form' + (dragging ? ' dragging' : '')}
+    <form onSubmit={submit} className={'sdd-form rf-launch' + (dragging ? ' dragging' : '')}
       onDragOver={e => {
         if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
@@ -132,14 +133,27 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
         e.preventDefault()
         void upload(e.dataTransfer.files)
       }}>
-      <textarea aria-label="需求描述" value={requirement} readOnly={busy || reading} aria-invalid={tooLong}
-        onChange={e => { setRequirement(e.target.value); setError('') }}
-        onPaste={e => {
-          if (!e.clipboardData.files.length) return
-          e.preventDefault()
-          void upload(e.clipboardData.files)
-        }}
-        placeholder={dragging ? '松开鼠标，添加需求文件' : attachments.length ? '补充说明，例如以哪份需求为准（可选）…' : '描述原始需求，或将需求文件拖到这里…'}/>
+      <LaunchComposer action={busy ? '启动中' : '开始拆解'} disabled={!!startHint} busy={busy}
+        hint={startHint || '开始拆解 · Ctrl / ⌘ + Enter'} describedBy={blocked ? 'sdd-connection' : undefined}
+        icon={reading ? <LoaderCircle size={17} className="sdd-spin"/> : <Plus size={20}/>}
+        upload={{ label: reading ? '读取中…' : '上传文件', disabled: busy || reading,
+          hint: portable ? '上传 MD、TXT、CSV' : '上传 MD、TXT、CSV、DOCX、XLSX 或文字版 PDF',
+          pick: () => fileInput.current?.click() }}>
+        <textarea rows={1} aria-label="需求描述" value={requirement} readOnly={busy || reading} aria-invalid={tooLong}
+          onChange={e => { setRequirement(e.target.value); setError('') }}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault()
+              if (!startHint) e.currentTarget.form?.requestSubmit()
+            }
+          }}
+          onPaste={e => {
+            if (!e.clipboardData.files.length) return
+            e.preventDefault()
+            void upload(e.clipboardData.files)
+          }}
+          placeholder={dragging ? '松开添加需求文件' : attachments.length ? '补充需求（可选）…' : '描述需求或拖入文件…'}/>
+      </LaunchComposer>
       {!!attachments.length && <div className="sdd-attachments" aria-label="需求附件">
         {attachments.map(file => <div className="sdd-attachment" key={file.name}>
           <details>
@@ -151,16 +165,12 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
             onClick={() => { setAttachments(attachments.filter(f => f !== file)); setError('') }}><X size={15}/></button>
         </div>)}
       </div>}
-      <div className="sdd-form-tools">
-        <input type="file" accept={TEXT_FILES + (portable ? '' : ',' + DOCUMENTS)} multiple ref={fileInput} hidden onChange={e => {
-          if (e.target.files) void upload(e.target.files)
-          e.target.value = ''
-        }}/>
-        <button type="button" className="sdd-select" disabled={busy || reading} onClick={() => fileInput.current?.click()}
-          title={portable ? '支持 MD、TXT、CSV' : '支持 MD、TXT、CSV、DOCX、XLSX 和文字版 PDF'}>
-          {reading ? <LoaderCircle size={14} className="sdd-spin"/> : <Paperclip size={14}/>}{reading ? '读取中…' : '上传文件'}
-        </button>
-        <label className="sdd-select">
+      <input type="file" accept={TEXT_FILES + (portable ? '' : ',' + DOCUMENTS)} multiple ref={fileInput} hidden onChange={e => {
+        if (e.target.files) void upload(e.target.files)
+        e.target.value = ''
+      }}/>
+      <div className="rf-launch-tools">
+        <label className="rf-option">
           <img src="/frontier.svg" alt=""/>
           {project || '选择项目'}
           <ChevronDown size={13}/>
@@ -170,8 +180,8 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
           </select>
         </label>
 
-        <label className="sdd-select">
-          {ticket || '关联工单'}
+        <label className="rf-option">
+          <Hash size={15}/>{ticket || '关联工单'}
           <ChevronDown size={13}/>
           <select aria-label="关联工单" value={ticket} disabled={busy || reading} onChange={e => {
             const id = e.target.value
@@ -184,24 +194,19 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
           </select>
         </label>
 
-        <label className="sdd-select">
-          {depth === 'auto' ? '自动深度' : DEPTH[depth] + '设计'}
+        <label className="rf-option">
+          <Layers size={15}/>{depth === 'auto' ? '自动深度' : DEPTH[depth] + '设计'}
           <ChevronDown size={13}/>
           <select aria-label="设计深度" value={depth} onChange={e => setDepth(e.target.value as Depth)}>
             {Object.entries(DEPTH).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
 
-        <button type="button" className="sdd-select" aria-expanded={showOpts} onClick={() => setShowOpts(!showOpts)}>
-          <SlidersHorizontal size={13}/>
+        <button type="button" className="rf-option" aria-expanded={showOpts} onClick={() => setShowOpts(!showOpts)}>
+          <SlidersHorizontal size={15}/>
           {gitMode === 'worktree' ? 'worktree' : baseBranch.trim() || '分支选项'}
         </button>
 
-        <button type="submit" className="sdd-cta" disabled={!!startHint}
-          title={startHint || undefined} aria-describedby={blocked ? 'sdd-connection' : undefined}>
-          {busy ? '启动中' : '开始拆解'}
-          {busy ? <LoaderCircle size={14} className="sdd-spin"/> : <ArrowRight size={14}/>}
-        </button>
       </div>
 
       {showOpts && <div className="sdd-adv">
@@ -420,7 +425,7 @@ export function SddPage({ service: s, id, tasks, initial, copy }: PageProps) {
   if (!id) return <StartSdd service={s} tasks={tasks} initial={initial}/>
 
   if (!run) {
-    return <div className="sdd sdd-entry">
+    return <div className="sdd rf-launch-page">
       <a href="#sdd" className="sdd-ghost"><ArrowLeft size={15}/>全部 SDD</a>
       <p className="sdd-hint">{loadError || (s.loading ? '正在读取 SDD 记录…' : !s.online ? '请连接本机 SDD 服务。' : '找不到这次 SDD 运行。')}</p>
     </div>

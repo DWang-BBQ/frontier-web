@@ -17,9 +17,9 @@ import {
   Sparkles,
   FileInput,
   FileOutput,
-  ArrowUpRight,
-  Send
+  ArrowUpRight
 } from 'lucide-react';
+import { Composer } from './Composer';
 import {
   ResponsiveContainer,
   LineChart,
@@ -357,14 +357,13 @@ export function TaskDetailDrawer({
       .replace('{{PA_DATA}}', paDataset ? paDataset.dataPath : '/data/rf_bench/latest.csv');
   };
 
-  const handleAddComment = (e: FormEvent) => {
-    e.preventDefault();
-    if (!commentText.trim()) return;
+  const handleAddComment = (text: string) => {
+    if (!text.trim()) return;
     onAppendTimeline({
       time: '刚刚',
       author: PROFILE_NAME,
       tag: '进展记录',
-      content: commentText.trim()
+      content: text.trim()
     });
     setCommentText('');
   };
@@ -605,27 +604,14 @@ export function TaskDetailDrawer({
                     </div>
                     <span className="text-slate-400">{item.time}</span>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">{item.content}</p>
+                  <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-wrap break-words">{item.content}</p>
                 </div>
               ))}
             </div>
 
-            <form onSubmit={handleAddComment} className="flex gap-2">
-              <input
-                type="text"
-                value={commentText}
-                onChange={(e) => setCommentText(e.target.value)}
-                placeholder="补充实测结论、MR 编号或排查记录..."
-                className="flex-1 px-3 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded-lg focus:outline-none focus:border-[#2563EB]"
-              />
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800"
-              >
-                <Send className="w-3 h-3" />
-                记录
-              </button>
-            </form>
+            <Composer mode="scoped" value={commentText} onChange={setCommentText} onSubmit={handleAddComment}
+              placeholder="补充实测结论、MR 编号或排查记录…"
+              scope={{ label:'进展记录', submitLabel:'记录', snippets:[task.id, '实测结论', '关联 MR', '排查记录'] }}/>
           </div>
         </div>
       </div>

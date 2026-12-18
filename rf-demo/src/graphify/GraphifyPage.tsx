@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, ChevronRight, CircleAlert, CircleCheck,
-  Copy, Download, ExternalLink, FileCode2, FolderTree, GitFork, LayoutGrid, LoaderCircle,
-  Network, RefreshCw, Route, Search, Square, Workflow, X,
+  Copy, Download, ExternalLink, FileCode2, FolderTree, GitFork, Hash, LayoutGrid, SlidersHorizontal, LoaderCircle,
+  Network, RefreshCw, Route, Search, ShieldCheck, Square, Workflow, X,
 } from 'lucide-react'
 import type { WorkbenchTask } from '../data'
 import { saveFile } from '../reports'
@@ -11,12 +11,14 @@ import { graphifyApi, portable, type GraphifyService } from './api'
 import { CommunityOverview } from './CommunityOverview'
 import { FocusFlowCanvas } from './FocusFlowCanvas'
 import { GraphCanvas } from './GraphCanvas'
+import { LaunchComposer } from '../ComposerFrame'
 import { GraphTrace } from './GraphTrace'
 import {
   COMMUNITY_COLORS, CONFIDENCE_LABELS, ENGINE_LABELS, MODE_LABELS, RELATION_LABELS, RUN_STATES,
   localGraphQuery, neighborsOf, pickInitialNode, sampleGraphRun,
   type GraphData, type GraphifyMode, type GraphifyRun, type GraphifyRunSummary, type GraphQueryResult,
 } from './model'
+import '../development.css'
 import './graphify.css'
 
 export function GraphifyList({ runs, center = false }: { runs: GraphifyRunSummary[]; center?: boolean }) {
@@ -30,10 +32,10 @@ export function GraphifyList({ runs, center = false }: { runs: GraphifyRunSummar
     </header>
     {runs.slice(0, all ? undefined : limit).map(run => <a key={run.id} href={'#graphify/' + run.id}>
       <GitFork size={16}/>
-      <code>{run.stats ? `${run.stats.nodes}N` : '—'}</code>
+      <code>{run.stats ? run.stats.nodes + ' 节点' : '—'}</code>
       <span>
         {run.project}{run.subpath ? ' / ' + run.subpath : ''}
-        <small>{ENGINE_LABELS[run.engine] || MODE_LABELS[run.mode]}{run.stats ? ` · ${run.stats.edges} 关系 · ${run.stats.communities} 社区` : ''}</small>
+        <small>{ENGINE_LABELS[run.engine] || MODE_LABELS[run.mode]}{run.stats ? ` · ${run.stats.edges} 关系 · ${run.stats.communities} 分组` : ''}</small>
       </span>
       <span>{RUN_STATES[run.status]}{run.status === 'running' && run.stage ? ' · ' + run.stage : ''}</span>
       <time>{new Date(run.started).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
@@ -75,7 +77,7 @@ function StartGraphify({ service: s, tasks, initial }: { service: GraphifyServic
     }
   }
 
-  return <div className="gf gf-entry">
+  return <div className="gf rf-launch-page">
     <header className="workflow-lead">
       <div>
         <p>Graphify</p>
@@ -84,16 +86,15 @@ function StartGraphify({ service: s, tasks, initial }: { service: GraphifyServic
       <GraphTrace/>
     </header>
 
-    <form onSubmit={submit} className="gf-form">
-      <label className="gf-path-input">
-        <FolderTree size={18}/>
+    <form onSubmit={submit} className="rf-launch">
+      <LaunchComposer icon={<FolderTree size={18}/>} disabled={!!blocked} busy={busy} hint={blocked || undefined}
+        action={busy ? '启动中' : mode === 'existing' || (mode === 'auto' && projInfo?.has_existing && !forceRebuild && !subpath.trim()) ? '加载图谱' : '构建图谱'}>
         <input type="text" aria-label="仓库子目录" value={subpath}
           onChange={e => { setSubpath(e.target.value); setError('') }}
-          placeholder="可选：限定仓库子目录，例如 src/fsm 或 rf-demo/src（留空扫全仓）…"/>
-      </label>
-
-      <div className="gf-form-tools">
-        <label className="gf-select">
+          placeholder="输入子目录，留空分析整个仓库"/>
+      </LaunchComposer>
+      <div className="rf-launch-tools">
+        <label className="rf-option">
           <img src="/frontier.svg" alt=""/>
           {project || '选择项目'}
           <ChevronDown size={13}/>
@@ -103,8 +104,8 @@ function StartGraphify({ service: s, tasks, initial }: { service: GraphifyServic
           </select>
         </label>
 
-        <label className="gf-select">
-          {MODE_LABELS[mode]}
+        <label className="rf-option">
+          <SlidersHorizontal size={15}/>{MODE_LABELS[mode]}
           <ChevronDown size={13}/>
           <select aria-label="构建引擎" value={mode} onChange={e => setMode(e.target.value as GraphifyMode)}>
             {(Object.keys(MODE_LABELS) as GraphifyMode[]).map(k =>
@@ -112,8 +113,8 @@ function StartGraphify({ service: s, tasks, initial }: { service: GraphifyServic
           </select>
         </label>
 
-        <label className="gf-select">
-          {ticket || '关联工单'}
+        <label className="rf-option">
+          <Hash size={15}/>{ticket || '关联工单'}
           <ChevronDown size={13}/>
           <select aria-label="关联工单" value={ticket} onChange={e => setTicket(e.target.value)}>
             <option value="">不关联工单</option>
@@ -126,10 +127,6 @@ function StartGraphify({ service: s, tasks, initial }: { service: GraphifyServic
           强制重建
         </label>}
 
-        <button type="submit" className="gf-cta" disabled={!!blocked || busy} title={blocked || undefined}>
-          {busy ? '启动中' : mode === 'existing' || (mode === 'auto' && projInfo?.has_existing && !forceRebuild && !subpath.trim()) ? '加载图谱' : '构建图谱'}
-          {busy ? <LoaderCircle size={14} className="gf-spin"/> : <ArrowRight size={14}/>}
-        </button>
       </div>
     </form>
 
@@ -139,8 +136,8 @@ function StartGraphify({ service: s, tasks, initial }: { service: GraphifyServic
       {!portable && !s.loading && <button type="button" onClick={s.refresh}>重新连接</button>}
     </div> : <p className="gf-hint">
       <CircleCheck size={14}/>
-      {s.data?.cli ? '已检测到本机 graphify CLI（优先使用，自动聚合文件架构）' : '未安装 graphify CLI · 自动启用内置零依赖静态分析（C/C++/Py/TS）'}
-      {projInfo?.has_existing && ' · 该仓已存在 graphify-out/graph.json 可秒开'}
+      {s.data?.cli ? '本机 Graphify CLI 可用' : '内置静态分析可用 · 支持 C、C++、Python 和 TypeScript'}
+      {projInfo?.has_existing && ' · 已找到本地图谱'}
     </p>}
 
     {error && <p className="gf-error" role="alert"><CircleAlert size={14}/>{error}</p>}
@@ -150,10 +147,10 @@ function StartGraphify({ service: s, tasks, initial }: { service: GraphifyServic
     <section className="gf-example">
       <h2>示例图谱</h2>
       <a href="#graphify/example">
-        <GitFork size={16}/><code>12N</code>
+        <GitFork size={16}/><code>{sampleGraphRun.stats?.nodes} 节点</code>
         <span>
           <strong>{sampleGraphRun.project} · 射频 DPD 与节能控制架构</strong>
-          <small>4 个社区 · 22 条调用与文档关系 · 调用流图、社区总览、路径追踪与结构报告</small>
+          <small>{sampleGraphRun.stats?.communities} 个分组 · {sampleGraphRun.stats?.edges} 条关系</small>
         </span>
         <span>查看示例<ArrowUpRight size={15}/></span>
       </a>
@@ -176,7 +173,7 @@ function BuildProgress({ run, online, onCancel }: { run: GraphifyRun; online: bo
       {run.stage || '正在解析代码架构'}
       <code>{Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}</code>
     </h2>
-    <p>{online ? '正在本机分析模块依赖与社区结构，可离开页面或从运行中心追踪。' : '本地服务连接中断，正在重试…'}</p>
+    <p>{online ? '正在本机分析模块依赖与分组结构，可离开页面或从运行中心追踪。' : '本地服务连接中断，正在重试…'}</p>
     {run.logs.length > 0 && <ol>{run.logs.map((line, i) => <li key={i}>{line}</li>)}</ol>}
     <button type="button" className="gf-ghost" disabled={stopping || !online} onClick={async () => {
       setStopping(true)
@@ -196,8 +193,10 @@ interface WorkspaceProps {
 
 function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspaceProps) {
   const initialId = useMemo(() => pickInitialNode(graph), [graph])
-  const [tab, setTab] = useState<'explore' | 'report'>('explore')
-  const [viewMode, setViewMode] = useState<'flow' | 'wall' | 'map'>('flow')
+  const queryVersion = useRef(0)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [allBridges, setAllBridges] = useState(false)
+  const [viewMode, setViewMode] = useState<'flow' | 'wall' | 'map' | 'report'>('flow')
   const [selectedId, setSelectedId] = useState(initialId)
   const [trail, setTrail] = useState<string[]>(() => (initialId ? [initialId] : []))
   const [communityFilter, setCommunityFilter] = useState('')
@@ -214,8 +213,12 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
   const commMap = useMemo(() => new Map(graph.communities.map((c, idx) => [c.id, { ...c, color: COMMUNITY_COLORS[idx % COMMUNITY_COLORS.length] }])), [graph.communities])
   const focus = nodeMap.get(selectedId) ?? graph.nodes[0]
   const { upstream, downstream } = useMemo(
-    () => (focus ? neighborsOf(graph, focus.id) : { upstream: [], downstream: [] }),
-    [graph, focus],
+    () => {
+      const edges = focus ? neighborsOf(graph, focus.id) : { upstream: [], downstream: [] }
+      const visible = (e: GraphData['edges'][number]) =>
+        nodeMap.has(e.source) && nodeMap.has(e.target) && (!extractedOnly || e.confidence === 'EXTRACTED')
+      return { upstream: edges.upstream.filter(visible), downstream: edges.downstream.filter(visible) }
+    }, [graph, focus, nodeMap, extractedOnly],
   )
 
   const highlightNodes = useMemo(() => new Set(queryResult?.node_ids ?? []), [queryResult])
@@ -247,25 +250,44 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
     })
   }
 
-  async function runQuery(kind: 'bfs' | 'path' | 'explain', opts: { query?: string; source?: string; target?: string; depth?: number }) {
+  function resetQuery() {
+    queryVersion.current++
+    setQueryBusy(false)
+    setQueryResult(null)
     setQueryErr('')
-    if (demo) {
-      setQueryResult(localGraphQuery(graph, kind, opts))
+  }
+
+  function locate(id: string) {
+    if (queryResult?.kind === 'bfs') resetQuery()
+    setSearchTerm('')
+    setCommunityFilter('')
+    if (viewMode === 'wall') setViewMode('flow')
+    selectNode(id)
+  }
+
+  async function runQuery(kind: 'bfs' | 'path' | 'explain', opts: { query?: string; source?: string; target?: string; depth?: number }) {
+    resetQuery()
+    const version = queryVersion.current
+    if (demo || extractedOnly) {
+      const scope = extractedOnly ? { ...graph, edges: graph.edges.filter(e => e.confidence === 'EXTRACTED') } : graph
+      setQueryResult(localGraphQuery(scope, kind, opts))
       return
     }
     setQueryBusy(true)
     try {
-      setQueryResult(await service.query(run.id, { kind, ...opts }))
+      const result = await service.query(run.id, { kind, ...opts })
+      if (queryVersion.current === version) setQueryResult(result)
     } catch (err) {
-      setQueryErr((err as Error).message)
+      if (queryVersion.current === version) setQueryErr((err as Error).message)
     } finally {
-      setQueryBusy(false)
+      if (queryVersion.current === version) setQueryBusy(false)
     }
   }
 
   function traceBridge(src: string, dst: string) {
-    setTab('explore')
-    setViewMode('flow')
+    heading.current?.scrollIntoView({ block: 'nearest' })
+    if (viewMode !== 'map') setViewMode('flow')
+    setCommunityFilter('')
     setPathOpen(true)
     setPathSource(src)
     setPathTarget(dst)
@@ -274,14 +296,14 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
   }
 
   function focusInFlow(id: string) {
-    setTab('explore')
+    heading.current?.scrollIntoView({ block: 'nearest' })
     setViewMode('flow')
     setCommunityFilter('')
     selectNode(id)
   }
 
   function openCommunityMap(cid: string) {
-    setTab('explore')
+    heading.current?.scrollIntoView({ block: 'nearest' })
     setViewMode('map')
     setCommunityFilter(cid)
     const first = graph.nodes.find(n => n.community === cid)
@@ -292,118 +314,111 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
 
   return <>
     <header className="gf-hero">
-      <div>
-        <div className="gf-kicker">
-          <GitFork size={14}/>
-          <span>{ENGINE_LABELS[graph.engine] || graph.engine}</span>
+      <h1 ref={heading}>{graph.repo}</h1>
+      <details className="gf-meta">
+        <summary title="查看图谱来源">
+          <span>{st.nodes} 个{graph.aggregated ? '模块' : '节点'}</span>
+          <span>{st.edges} 条关系</span>
+          <span>{st.communities} 个分组</span>
+          <ChevronDown size={13}/>
+        </summary>
+        <div>
+          <strong>{ENGINE_LABELS[graph.engine] || graph.engine}</strong>
           {run.subpath && <code>{run.subpath}</code>}
           {run.task_id && <code>{run.task_id}</code>}
+          <p>{graph.source_note}</p>
+          {st.raw_nodes && st.raw_nodes > st.nodes ? st.raw_nodes + ' 个原始节点 · ' : ''}
+          {st.confidence.EXTRACTED} 条关系经源码确证
         </div>
-        <h1>{graph.repo}</h1>
-        <p className="gf-lead">{graph.source_note}</p>
-      </div>
-      <dl className="gf-metrics">
-        <div>
-          <dt>{graph.aggregated ? '文件模块' : '节点'}</dt>
-          <dd>{st.nodes}{st.raw_nodes && st.raw_nodes > st.nodes && <small> / {st.raw_nodes} 符号</small>}</dd>
-        </div>
-        <div><dt>跨文件关系</dt><dd>{st.edges}</dd></div>
-        <div><dt>社区</dt><dd>{st.communities}</dd></div>
-        <div><dt>源码确证</dt><dd>{st.confidence.EXTRACTED}</dd></div>
-      </dl>
+      </details>
     </header>
 
-    <div className="gf-tabs" role="tablist" aria-label="图谱视图">
-      <button type="button" role="tab" aria-selected={tab === 'explore'} onClick={() => setTab('explore')}>
-        架构探索 <b>{st.nodes}</b>
-      </button>
-      <button type="button" role="tab" aria-selected={tab === 'report'} onClick={() => setTab('report')}>
-        结构报告 <b>{graph.god_nodes.length}</b>
-      </button>
-    </div>
-
-    {tab === 'explore' ? <section className="gf-map-section">
-      <div className="gf-controls">
-        <div className="gf-view-seg" role="group" aria-label="视图模式">
-          <button type="button" aria-pressed={viewMode === 'flow'} onClick={() => setViewMode('flow')}>
-            <Workflow size={13}/>调用流图
-          </button>
-          <button type="button" aria-pressed={viewMode === 'wall'} onClick={() => setViewMode('wall')}>
-            <LayoutGrid size={13}/>社区总览
-          </button>
-          <button type="button" aria-pressed={viewMode === 'map'} onClick={() => setViewMode('map')}>
-            <Network size={13}/>模块全图
-          </button>
-        </div>
-
+    <div className="dev-bar">
+      <div className="dev-tabs" role="group" aria-label="图谱视图">
+        <button type="button" aria-pressed={viewMode === 'flow'} onClick={() => setViewMode('flow')}>
+          <Workflow size={15}/>调用关系
+        </button>
+        <button type="button" aria-pressed={viewMode === 'wall'} onClick={() => setViewMode('wall')}>
+          <LayoutGrid size={15}/>模块分组
+        </button>
+        <button type="button" aria-pressed={viewMode === 'map'} onClick={() => setViewMode('map')}>
+          <Network size={15}/>全局图谱
+        </button>
+        <button type="button" aria-pressed={viewMode === 'report'} onClick={() => setViewMode('report')}>
+          结构报告<ArrowUpRight size={13}/>
+        </button>
+      </div>
+      {viewMode !== 'report' && <div className="gf-controls">
         <form className="gf-search" onSubmit={e => {
           e.preventDefault()
-          if (searchHits.length) {
-            selectNode(searchHits[0].id)
-            if (viewMode === 'wall') setViewMode('flow')
-          } else if (searchTerm.trim()) {
-            void runQuery('bfs', { query: searchTerm.trim(), depth: 2 })
-          }
+          if (searchHits.length) locate(searchHits[0].id)
+          else if (searchTerm.trim()) void runQuery('bfs', { query: searchTerm.trim(), depth: 2 })
         }}>
           <Search size={15}/>
           <input type="search" aria-label="定位模块、文件或函数" value={searchTerm}
-            onChange={e => { setSearchTerm(e.target.value); if (!e.target.value.trim()) setQueryResult(null) }}
-            placeholder="定位模块、文件路径或函数符号…"/>
-          {searchTerm && <button type="button" aria-label="清除搜索" onClick={() => { setSearchTerm(''); setQueryResult(null) }}><X size={13}/></button>}
+            onChange={e => setSearchTerm(e.target.value)} placeholder="搜索文件或函数"/>
+          {searchTerm && <button type="button" aria-label="清除搜索" onClick={() => {
+            setSearchTerm('')
+            if (queryResult?.kind === 'bfs') resetQuery()
+          }}><X size={13}/></button>}
         </form>
-
-        <button type="button" className={'gf-pill' + (extractedOnly ? ' active' : '')} aria-pressed={extractedOnly}
-          onClick={() => setExtractedOnly(!extractedOnly)}>仅源码确证</button>
-
-        <button type="button" className={'gf-pill' + (pathOpen ? ' active' : '')} aria-pressed={pathOpen}
+        {viewMode !== 'wall' && <button type="button" className="gf-pill gf-filter"
+          aria-label="仅源码确证" title="仅显示源码确证的关系" aria-pressed={extractedOnly}
+          onClick={() => { resetQuery(); setExtractedOnly(!extractedOnly) }}><ShieldCheck size={15}/>{extractedOnly && '仅确证'}</button>}
+        <button type="button" className="gf-pill" aria-expanded={pathOpen}
           onClick={() => setPathOpen(!pathOpen)}>
-          <Route size={13}/>路径追踪
+          <Route size={14}/>路径追踪
         </button>
-      </div>
+      </div>}
+    </div>
 
-      {searchHits.length > 0 && <div className="gf-hit-bar" role="listbox" aria-label="匹配节点">
+    {viewMode !== 'report' ? <section className="gf-map-section">
+      {searchHits.length > 0 && <div className="gf-hit-bar" role="group" aria-label="匹配节点">
         <span>匹配模块</span>
         {searchHits.map(hit => <button key={hit.id} type="button"
           className={hit.id === focus?.id ? 'active' : undefined}
-          onClick={() => { selectNode(hit.id); if (viewMode === 'wall') setViewMode('flow') }}>
+          title={hit.source_file} onClick={() => locate(hit.id)}>
           {hit.label}
         </button>)}
       </div>}
 
       {pathOpen && <div className="gf-path-bar">
         <label>起点
-          <select aria-label="路径起点" value={pathSource} onChange={e => setPathSource(e.target.value)}>
+          <select aria-label="路径起点" value={pathSource} onChange={e => { resetQuery(); setPathSource(e.target.value) }}>
             {graph.nodes.map(n => <option key={n.id} value={n.id}>{n.label} · {n.source_file || n.id}</option>)}
           </select>
         </label>
         <ArrowRight size={14}/>
         <label>终点
-          <select aria-label="路径终点" value={pathTarget} onChange={e => setPathTarget(e.target.value)}>
+          <select aria-label="路径终点" value={pathTarget} onChange={e => { resetQuery(); setPathTarget(e.target.value) }}>
             {graph.nodes.map(n => <option key={n.id} value={n.id}>{n.label} · {n.source_file || n.id}</option>)}
           </select>
         </label>
-        <button type="button" className="gf-cta-sm" disabled={queryBusy}
-          onClick={() => void runQuery('path', { source: pathSource, target: pathTarget })}>
-          {queryBusy ? '计算中…' : '查找最短路径'}
+        <button type="button" className="gf-cta-sm" disabled={queryBusy || !pathSource || !pathTarget}
+          onClick={() => traceBridge(pathSource, pathTarget)}>
+          {queryBusy ? '计算中…' : extractedOnly ? '查找确证路径' : '查找最短路径'}
         </button>
-        {queryResult && <button type="button" className="gf-ghost" onClick={() => setQueryResult(null)}>清除路径</button>}
       </div>}
 
       {queryErr && <p className="gf-error" role="alert"><CircleAlert size={14}/>{queryErr}</p>}
-      {queryResult && !(viewMode === 'flow' && queryResult.kind === 'path' && queryResult.found) && <div className="gf-query-banner" role="status">
+      {queryResult && !(viewMode === 'flow' && queryResult.kind === 'path' && queryResult.found && queryResult.node_ids.length > 1) && <div className="gf-query-banner" role="status">
         <span>{queryResult.summary}</span>
-        <button type="button" onClick={() => setQueryResult(null)}><X size={13}/>清除</button>
+        <button type="button" onClick={resetQuery}><X size={13}/>清除</button>
       </div>}
 
+      {!graph.nodes.length && <p className="gf-empty-note">没有可展示的模块，请检查分析目录和图谱来源。</p>}
       {viewMode === 'flow' && focus && <FocusFlowCanvas
         key={focus.id}
         graph={graph} focus={focus} upstream={upstream} downstream={downstream}
         extractedOnly={extractedOnly} trail={trail} pathResult={queryResult}
-        onSelect={selectNode} onCopy={copy}
-        onSetPathSource={id => { setPathOpen(true); setPathSource(id) }}
+        onSelect={id => {
+          heading.current?.scrollIntoView({ block: 'nearest' })
+          selectNode(id)
+        }} onCopy={copy} onClearPath={resetQuery}
+        onSetPathSource={id => { resetQuery(); setPathOpen(true); setPathSource(id) }}
         onTraceToNode={id => {
-          setPathOpen(true); setPathTarget(id)
-          if (pathSource && pathSource !== id) void runQuery('path', { source: pathSource, target: id })
+          resetQuery(); setPathOpen(true); setPathTarget(id)
+          if (pathSource && pathSource !== id) traceBridge(pathSource, id)
         }}
         onVisit={visit} taskId={run.task_id}
       />}
@@ -414,9 +429,9 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
       />}
 
       {viewMode === 'map' && <>
-        <div className="gf-communities" role="group" aria-label="社区筛选">
+        <div className="gf-communities" role="group" aria-label="分组筛选">
           <button type="button" className={'gf-comm' + (!communityFilter ? ' active' : '')}
-            onClick={() => setCommunityFilter('')}>全部社区 <small>{st.nodes}</small></button>
+            onClick={() => setCommunityFilter('')}>全部分组 <small>{st.nodes}</small></button>
           {graph.communities.map((c, idx) => <button key={c.id} type="button"
             className={'gf-comm' + (communityFilter === c.id ? ' active' : '')}
             onClick={() => setCommunityFilter(communityFilter === c.id ? '' : c.id)}>
@@ -450,7 +465,7 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
 
             <button type="button" className="gf-cta-sm" style={{ marginTop: 12, alignSelf: 'flex-start' }}
               onClick={() => setViewMode('flow')}>
-              <Workflow size={13}/>在调用流图中展开
+              <Workflow size={13}/>查看调用关系
             </button>
 
             {focus.symbols.length > 0 && <div className="gf-insp-sec">
@@ -500,7 +515,7 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
       </>}
     </section> : <section className="gf-report">
       <div className="gf-sec">
-        <h2>核心枢纽节点（God Nodes） <small>{graph.god_nodes.length}</small></h2>
+        <h2>核心模块 <small>{graph.god_nodes.length}</small></h2>
         <div className="gf-rows">
           {graph.god_nodes.map((g, i) => <button key={g.id} type="button" className="gf-row-btn" onClick={() => focusInFlow(g.id)}>
             <code>#{i + 1}</code>
@@ -512,7 +527,7 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
       </div>
 
       <div className="gf-sec">
-        <h2>模块社区（Communities） <small>{graph.communities.length}</small></h2>
+        <h2>模块分组 <small>{graph.communities.length}</small></h2>
         <div className="gf-rows">
           {graph.communities.map((c, idx) => <div key={c.id} className="gf-comm-row">
             <span className="gf-comm-tag"><i style={{ background: COMMUNITY_COLORS[idx % COMMUNITY_COLORS.length] }}/>{c.label}</span>
@@ -528,9 +543,9 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
       </div>
 
       {graph.bridges.length > 0 && <div className="gf-sec">
-        <h2>跨社区耦合桥梁 <small>{graph.bridges.length}</small></h2>
+        <h2>跨组关系 <small>{graph.bridges.length}</small></h2>
         <div className="gf-rows">
-          {graph.bridges.map((b, i) => <button key={i} type="button" className="gf-row-btn" onClick={() => traceBridge(b.source, b.target)}>
+          {graph.bridges.slice(0, allBridges ? undefined : 5).map((b, i) => <button key={i} type="button" className="gf-row-btn" onClick={() => traceBridge(b.source, b.target)}>
             <code>{CONFIDENCE_LABELS[b.confidence]}</code>
             <span>
               <strong>{b.source_label} → {b.target_label}</strong>
@@ -540,6 +555,9 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
             <ArrowUpRight size={14}/>
           </button>)}
         </div>
+        {graph.bridges.length > 5 && <button className="gf-ghost" aria-expanded={allBridges} onClick={() => setAllBridges(!allBridges)}>
+          {allBridges ? '收起' : '展开全部关系'}<ChevronDown size={13}/>
+        </button>}
       </div>}
 
       <div className="gf-sec">
@@ -547,7 +565,7 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
           <h2>完整 GRAPH_REPORT.md</h2>
           <button type="button" className="gf-ghost" onClick={() => copy(graph.report_md, '已复制架构报告')}><Copy size={13}/>复制 Markdown</button>
         </div>
-        <pre className="gf-report-pre">{graph.report_md}</pre>
+        <details><summary className="gf-ghost">查看原文<ChevronDown size={13}/></summary><pre className="gf-report-pre">{graph.report_md}</pre></details>
       </div>
     </section>}
   </>
@@ -588,7 +606,7 @@ export function GraphifyPage({ service: s, id, tasks, initial, copy, visit }: Pa
   if (!id) return <StartGraphify service={s} tasks={tasks} initial={initial}/>
 
   if (!run) {
-    return <div className="gf gf-entry">
+    return <div className="gf rf-launch-page">
       <a href="#graphify" className="gf-ghost"><ArrowLeft size={15}/>全部图谱</a>
       <p className="gf-hint">{loadErr || (s.loading ? '正在读取图谱快照…' : !s.online ? '请连接本机 Graphify 服务。' : '找不到这次图谱快照。')}</p>
     </div>

@@ -43,7 +43,9 @@ test('DT Gate evaluation blocks on failed cases, missed coverage thresholds, or 
   assert.equal(blocked.verdict, 'BLOCK')
   assert.equal(blocked.failed, 1)
   assert.equal(blocked.total, 72)
-  assert.ok(blocked.blockingReasons.length >= 2)
+  assert.equal(blocked.blockingReasons.length, 2)
+  assert.deepEqual(blocked.blockingRules.map(r => r.id), ['R3'])
+  assert.deepEqual(evaluateGate([], [], sampleBlockedDt.rules, sampleBlockedDt.suites).blockingRules.map(r => r.id), ['R3'])
 
   const passed = evaluateGate(samplePassedDt.cases, samplePassedDt.coverage, samplePassedDt.rules, samplePassedDt.suites)
   assert.equal(passed.verdict, 'PASS')
@@ -75,4 +77,33 @@ test('DT Gate Markdown report and simulated launch produce deterministic gate ar
   assert.deepEqual(sim.chips, ['8211'])
   assert.ok(sim.cases.length > 0)
   assert.match(reproCommand(sampleBlockedDt, sampleBlockedDt.cases[0]), /--case DT-004/)
+})
+
+test('Simulated DT report keeps verdict, scope, logs and rules consistent across chips and suites', () => {
+  const task = { id: 'ISS-048', title: '超时处理' }
+  const input = { id: 'sample', branch: 'feature/verify', suite: 'full', task }
+  assert.equal(buildSimulatedReport(input).verdict, 'BLOCK')
+  assert.equal(buildSimulatedReport({ ...input, chipTarget: '6229' }).verdict, 'PASS')
+  for (const suite of ['full', 'chip_diff', 'impact', 'concurrency']) {
+    for (const chipTarget of ['all', '6229', '8211']) {
+      for (const simulateFail of [true, false]) {
+        const r = buildSimulatedReport({ ...input, suite, chipTarget, simulateFail })
+        const stats = evaluateGate(r.cases, r.coverage, r.rules, r.suites)
+        assert.equal(stats.verdict, simulateFail ? 'BLOCK' : 'PASS')
+        assert.equal(r.verdict, stats.verdict)
+        assert.equal(r.rules.find(rule => rule.id === 'R3').actual, stats.branchPct + '%')
+        assert.equal(r.rules.find(rule => rule.id === 'R2').actual, stats.linePct + '%')
+        assert.equal(r.rules.find(rule => rule.id === 'R1').actual,
+          stats.passed + ' 通过 / ' + stats.failed + ' 失败 / ' + stats.skipped + ' 跳过')
+        assert.ok(r.logs[0].message.includes(input.branch))
+        assert.ok(r.logs.at(-1).message.includes(r.verdict))
+        assert.ok(r.coverage.every(f => r.suites.some(s => s.module === f.file)))
+        assert.ok(r.cases.every(c => r.suites.some(s => s.id === c.suite)))
+        if (chipTarget !== 'all') {
+          assert.ok(r.cases.every(c => c.chip === chipTarget))
+          assert.ok(r.suites.every(s => s.chips.length === 1 && s.chips[0] === chipTarget))
+        }
+      }
+    }
+  }
 })

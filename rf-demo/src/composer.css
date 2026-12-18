@@ -25,7 +25,7 @@
   border-color:#c7c7c1;
   box-shadow:0 2px 5px #21201506,0 9px 26px #2120150c;
 }
-.rf-composer>textarea {
+.rf-composer>:is(input,textarea) {
   display:block;
   resize:none;
   flex:1 1 auto;
@@ -45,8 +45,9 @@
   scrollbar-width:thin;
   scroll-padding:8px;
 }
-.rf-composer>textarea::placeholder {color:#83837f}
-.rf-composer>textarea:focus-visible {outline:none}
+.rf-composer>:is(input,textarea)::placeholder {color:#83837f}
+.rf-composer>:is(input,textarea):focus-visible {outline:none}
+.rf-composer:has(> [aria-invalid=true]) {border-color:#ce704a}
 .rf-composer>.rf-disk {
   display:grid;
   place-items:center;
@@ -58,10 +59,20 @@
   border:1px solid #e7e6e1;
   transition:background .16s,transform .16s,color .16s;
 }
-.rf-composer>.rf-disk:hover,.rf-composer>.rf-disk[aria-expanded=true] {background:#eae9e4;color:var(--text)}
-.rf-composer>.rf-disk:active {transform:scale(.95)}
+.rf-composer>button.rf-disk:not(:disabled):hover,.rf-composer>.rf-disk[aria-expanded=true] {background:#eae9e4;color:var(--text)}
+.rf-composer>button.rf-disk:not(:disabled):active {transform:scale(.95)}
 .rf-composer>.rf-send {background:var(--text);border-color:var(--text);color:white}
-.rf-composer>.rf-send:hover {background:#383934;color:white}
+.rf-composer>button.rf-send:not(:disabled):hover {background:#383934;color:white}
+.rf-composer>button.rf-send:disabled {opacity:1;color:#fff;background:#b9bab4;border-color:#b9bab4;cursor:default}
+.rf-composer>button.rf-send:has(.rf-wait) {background:var(--text);border-color:var(--text)}
+.rf-composer svg {flex:none;stroke-width:1.65}
+.rf-composer .rf-arrow {display:grid;place-items:center}
+.rf-composer[data-compact] {--disk:34px;--inset:7px;gap:6px}
+.rf-composer[data-compact]>textarea {font-size:15px}
+.rf-composer[data-compact] :is(.rf-arrow,.rf-disk) svg {width:19px;height:19px}
+.rf-composer[data-compact] .rf-pop>button {overflow-wrap:anywhere;line-height:1.65}
+.rf-wait {animation:rf-wait 1s linear infinite}
+@keyframes rf-wait {to {transform:rotate(1turn)}}
 .rf-composer .rf-pop {
   position:absolute;
   left:0;
@@ -108,11 +119,113 @@
 .rf-sample button:last-child:hover {background:#383934}
 @media(max-width:600px){
   .rf-composer {--disk:37px;--inset:8px;gap:5px}
-  .rf-composer>textarea {padding-inline:3px}
-  .rf-composer>textarea::placeholder {font-size:14px}
+  .rf-composer>:is(input,textarea) {padding-inline:3px}
+  .rf-composer>:is(input,textarea)::placeholder {font-size:14px}
   .rf-pop>button,.rf-pop [role=option] {min-height:44px}
   .rf-sample button {height:38px}
 }
 @media(max-width:370px){
   .rf-composer {--disk:34px;--inset:7px;gap:4px}
+}
+
+/* A single input line with launch settings outside the writing surface. */
+.rf-launch-page {--quiet:#656660;max-width:920px;margin:0 auto;padding:clamp(28px,7dvh,100px) 0 56px}
+.rf-launch-page .workflow-lead {gap:10px}
+.rf-launch-page .workflow-lead>svg {width:27%;max-width:252px;flex:none;display:block;pointer-events:none}
+.rf-launch {margin-top:clamp(28px,5dvh,48px)}
+.rf-launch .rf-composer>textarea {field-sizing:content;max-height:min(240px,32dvh)}
+.rf-launch .rf-composer>input {text-overflow:ellipsis}
+.rf-launch .rf-launch-action {
+  display:flex;align-items:center;flex:none;gap:12px;padding-left:6px;
+  font:510 13px/1 var(--font-ui);border-radius:32px;color:var(--text);white-space:nowrap
+}
+.rf-launch-action .rf-arrow {
+  height:var(--disk);width:var(--disk);color:white;background:var(--text);border-radius:50%;
+  transition:transform .16s, background .16s
+}
+.rf-launch-action:not(:disabled):hover .rf-arrow {background:#383934;transform:translateY(-1px)}
+.rf-launch-action:disabled {opacity:1;cursor:not-allowed}
+.rf-launch-action:disabled span:first-child {color:var(--muted)}
+.rf-launch-action:disabled .rf-arrow {background:#b9bab4}
+.rf-launch-tools {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin:12px 0 0}
+.rf-launch-tools .rf-option {
+  position:relative;display:inline-flex;align-items:center;gap:7px;cursor:pointer;
+  min-height:34px;max-width:100%;min-width:0;padding:5px 10px;border-radius:20px;
+  font:435 13px/1.55 var(--font-ui);color:#5d5e58;transition:background .15s
+}
+.rf-option img {width:16px;height:16px}
+.rf-option svg {flex:none;stroke-width:1.65}
+.rf-option .lucide-chevron-down {color:#85867e}
+.rf-launch-tools .rf-option:hover,.rf-launch-tools .rf-option[aria-expanded=true] {background:#efeee9;color:var(--ink)}
+.rf-option:has(select:focus-visible) {outline:2px solid var(--ember);outline-offset:1px}
+.rf-option select {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.rf-option:has(select:disabled) {opacity:.55}
+@media(max-width:650px) {
+  .rf-launch-page {padding:24px 0 40px}
+  .rf-launch-page .workflow-lead h1 {line-height:1.4}
+  .rf-launch-page .workflow-lead strong {display:block}
+}
+@media(max-width:600px) {
+  .rf-launch .rf-launch-action {gap:7px;padding-left:0;font-size:12px}
+  .rf-launch-tools {gap:3px 4px}
+  .rf-launch-tools .rf-option {font-size:12px;gap:5px;padding-inline:7px}
+  .rf-launch .rf-composer>textarea {font-size:15px}
+}
+@media(max-width:460px) {
+  .rf-launch-tools:has(>:nth-child(4)) {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));justify-items:start
+  }
+  .rf-launch-page>:is(.sdd-hint,.dt-hint,.gf-hint):has(>svg:first-child) {
+    position:relative;padding-left:21px
+  }
+  .rf-launch-page>:is(.sdd-hint,.dt-hint,.gf-hint)>svg:first-child {position:absolute;left:0;top:4px}
+}
+@media(max-width:370px) {
+  .rf-launch-tools .rf-option {padding-inline:3px;gap:3px}
+  .rf-launch .rf-composer>textarea::placeholder {font-size:13px}
+}
+
+/* Agent discussions use the same type, message shapes and button sizes in each workspace. */
+.rf-thread .rf-thread-head,.rf-thread-author,.rf-thread-modes,.rf-thread-settings {
+  display:flex;align-items:center;gap:8px
+}
+.rf-thread-head {padding:18px var(--thread-pad,0)}
+.rf-thread-head img {width:22px}
+.rf-thread-head strong {font:670 17px/1.45 var(--font-ui);letter-spacing:-.035em}
+.rf-thread-head span {color:#71726c;font-size:12px}
+.rf-thread .rf-thread-head button,.rf-thread-author button {
+  color:#71726c;padding:6px;border-radius:50%;margin-left:auto
+}
+.rf-thread .rf-thread-head button:hover,.rf-thread-author button:hover {background:#eeede8}
+.rf-thread-welcome {margin:clamp(14px,3.5dvh,42px) 0 12px}
+.rf-thread-welcome h3 {font:560 20px/1.55 var(--font-display);letter-spacing:-.018em;text-wrap:balance}
+.rf-thread-welcome p {color:#6c6e67;font:400 14px/1.7 var(--font-ui);margin:8px 0 20px}
+.rf-thread-welcome code {font:420 12px var(--font-mono)}
+.rf-thread-welcome button {
+  display:flex;justify-content:space-between;width:100%;padding:13px 0;
+  font-size:14px;text-align:left;line-height:1.7;color:#41423d;border-top:1px solid var(--rule)
+}
+.rf-thread-welcome button svg {color:#878982;flex:none;transition:transform .18s}
+.rf-thread-welcome button:hover svg {color:var(--ember);transform:translate(2px,-2px)}
+.rf-thread-question {
+  width:fit-content;max-width:90%;margin:0 0 15px auto;padding:10px 16px;border-radius:21px;
+  font:400 14px/1.72 var(--font-ui);white-space:pre-wrap;overflow-wrap:anywhere;background:#eeede8
+}
+.rf-thread-answer {font-size:14px;line-height:1.82;color:#2d2f2b;white-space:pre-wrap}
+.rf-thread-author {margin-bottom:6px;font:560 13px/1.5 var(--font-ui)}
+.rf-thread-author img {width:17px}
+.rf-thread-dock {padding:14px max(3px,var(--thread-pad,0px)) 12px;flex:none}
+.rf-thread-settings {margin:10px 2px 0;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.rf-thread-settings>span {font:400 11.5px/1.55 var(--font-ui);color:#72736c}
+.rf-thread-settings>span[data-invalid] {color:#b63e15}
+.rf-thread-modes {gap:2px}
+.rf-thread-modes button {
+  align-items:center;justify-content:center;gap:5px;height:30px;padding:0 10px;
+  font:455 12.5px/1 var(--font-ui);border-radius:18px;color:#696b65
+}
+.rf-thread-modes button[aria-pressed=true] {font-weight:550;color:var(--ink);background:#ebeae4}
+.rf-thread-modes svg {stroke-width:1.65}
+.rf-thread-modes button[aria-pressed=true] svg {color:var(--ember)}
+@media(prefers-reduced-motion:reduce) {
+  .rf-composer,.rf-composer *,.rf-thread-welcome button svg {transition:none}
 }

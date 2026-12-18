@@ -1,18 +1,32 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowUp, ChevronRight, Hash, Mic, Plus, RefreshCw, Slash, Sparkles, X } from 'lucide-react'
+import { useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { ChevronRight, Hash, Mic, Plus, RefreshCw, Slash, Sparkles, X } from 'lucide-react'
 import { icons } from './catalog'
 import { TaskContext } from './taskContext'
 import { tools, workflows, type Tool } from './runs'
-import './composer.css'
+import { ComposerFrame, ComposerSubmit } from './ComposerFrame'
 
-interface Props {
+interface SharedProps {
   value: string
   onChange: (value:string) => void
   onSubmit: (text:string) => void
-  mode: 'chat' | 'workflow'
   placeholder?: string
   autoFocus?: boolean
 }
+
+interface ScopedComposer extends SharedProps {
+  mode: 'scoped'
+  scope: {
+    label: string
+    snippets: string[]
+    inputRef?: RefObject<HTMLTextAreaElement | null>
+    maxLength?: number
+    busy?: boolean
+    invalid?: boolean
+    submitLabel?: string
+  }
+}
+
+type Props = ScopedComposer | (SharedProps & {mode:'chat' | 'workflow';scope?:never})
 
 const prompts: Record<Tool,string> = {
   fir: '对比 63 和 95 抽头 FIR 的频响',
@@ -64,18 +78,20 @@ function VoiceSample({dictating, insert}:{dictating:boolean; insert:(text:string
   </div>
 }
 
-export function Composer({value,onChange,onSubmit,mode,placeholder,autoFocus}:Props) {
+export function Composer({value,onChange,onSubmit,mode,placeholder,autoFocus,scope}:Props) {
   const root = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  useImperativeHandle(scope?.inputRef, () => input.current!, [])
   const nextCaret = useRef<number | null>(null)
   const popup = useRef<HTMLDivElement>(null)
   const id = useId()
   const tasks = useContext(TaskContext)
   const [panel,setPanel] = useState<Panel>()
+  const [insertError,setInsertError] = useState(false)
   const [active,setActive] = useState(0)
   const [slash,setSlash] = useState<{start:number; end:number; query:string}>()
-  const ready = !!value.trim()
-  const submitLabel = mode === 'chat' ? '发送' : '生成计划'
+  const ready = !!value.trim() && !scope?.busy && !scope?.invalid
+  const submitLabel = mode === 'workflow' ? '生成计划' : scope?.submitLabel ?? '发送'
   const filter = slash?.query ?? ''
   const exact = tools.find(k=>command(k)===filter)
   const matches = exact ? [exact] : tools.filter(k=>[k,command(k),workflows[k],prompts[k]].join(' ').toLowerCase().includes(filter))
@@ -93,7 +109,7 @@ export function Composer({value,onChange,onSubmit,mode,placeholder,autoFocus}:Pr
       el.style.height = 'auto'
       if (!el.value) {
         el.placeholder = placeholder ?? '描述你的想法，或输入 / 选择工具'
-        if (el.scrollHeight > el.clientHeight) el.placeholder = mode==='chat' ? '就从想法出发…' : '描述你的目标…'
+        if (el.scrollHeight > el.clientHeight) el.placeholder = mode==='scoped' ? '输入内容…' : mode==='chat' ? '就从想法出发…' : '描述你的目标…'
       }
       el.style.height = el.scrollHeight+'px'
     }
@@ -110,9 +126,10 @@ export function Composer({value,onChange,onSubmit,mode,placeholder,autoFocus}:Pr
       const bounds = root.current!.getBoundingClientRect()
       const viewport = window.visualViewport
       const top = viewport?.offsetTop ?? 0
-      const above = bounds.top - top - 76
+      const header = root.current!.closest('.rf-thread')?.querySelector('.rf-thread-head')
+      const above = bounds.top - Math.max(top + 76, (header?.getBoundingClientRect().bottom ?? 0) + 10)
       const below = top + (viewport?.height ?? window.innerHeight) - bounds.bottom - 20
-      const abovePreferred = below < 310 && above > below
+      const abovePreferred = !!header || ((mode==='scoped' || below < 310) && above > below)
       el.dataset.side = abovePreferred ? 'above' : 'below'
       el.style.maxHeight = Math.min(310,Math.max(94, abovePreferred ? above : below))+'px'
     }
@@ -135,13 +152,14 @@ export function Composer({value,onChange,onSubmit,mode,placeholder,autoFocus}:Pr
       window.removeEventListener('popstate',leave)
       window.visualViewport?.removeEventListener('resize',locate)
     }
-  },[panel,value])
+  },[panel,value,mode])
 
   useLayoutEffect(()=>{
     if (panel==='tools') popup.current?.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'})
   },[panel,active])
 
   function show(next?:Panel) {
+    setInsertError(false)
     setActive(0)
     setSlash(undefined)
     setPanel(next)
@@ -152,9 +170,13 @@ export function Composer({value,onChange,onSubmit,mode,placeholder,autoFocus}:Pr
     input.current?.focus({preventScroll:true})
   }
   function edit(el:HTMLTextAreaElement) {
+    onChange(el.value)
+    if (scope) {
+      show()
+      return
+    }
     const end=el.selectionStart
     const match=el.value.slice(0,end).match(/(?:^|[\s，。、：])\/([\w\u4e00-\u9fff]*)$/)
-    onChange(el.value)
     show(match?'tools':undefined)
     if (match) setSlash({start:end-match[1].length-1,end,query:match[1].toLowerCase()})
   }
@@ -167,14 +189,19 @@ export function Composer({value,onChange,onSubmit,mode,placeholder,autoFocus}:Pr
     const prefix = before && !/\s$/.test(before) ? ' ' : ''
     const suffix = (!after && panel==='tasks') || (after && !/^\s/.test(after)) ? ' ' : ''
     const result=before+prefix+text+suffix
+    const next = result+after
+    if (scope?.maxLength && next.length > scope.maxLength) {
+      setInsertError(true)
+      return
+    }
     nextCaret.current = result.length
-    onChange(result+after)
+    onChange(next)
     close()
   }
   function submit() {
     if (!ready) return
     close()
-    onSubmit(value.trim())
+    onSubmit(scope ? value : value.trim())
   }
   function keyDown(e:KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing || e.keyCode===229) return
@@ -196,21 +223,24 @@ export function Composer({value,onChange,onSubmit,mode,placeholder,autoFocus}:Pr
     }
   }
   const toggle = (next:Panel)=>panel===next ? close() : show(next)
-  return <div className="rf-composer" ref={root} onKeyDown={e=>{
+  const contextLabel = scope ? '快捷输入' : '添加上下文'
+  return <ComposerFrame data-compact={scope ? true : undefined} ref={root} onKeyDown={e=>{
     if(e.key==='Escape'&&panel&&!e.nativeEvent.isComposing){e.stopPropagation();close()}
   }}>
-    <button type="button" className="rf-disk" aria-label="添加上下文" title="添加上下文" aria-expanded={!!panel && panel!=='mic' && panel!=='voice'}
-      onClick={()=>toggle('context')}><Plus size={20} strokeWidth={1.65}/></button>
+    <button type="button" className="rf-disk" aria-label={contextLabel} title={contextLabel} aria-expanded={!!panel && panel!=='mic' && panel!=='voice'}
+      onClick={()=>toggle(scope ? 'examples' : 'context')}><Plus size={20} strokeWidth={1.65}/></button>
     <textarea ref={input} rows={1} autoFocus={autoFocus} value={value} onChange={e=>edit(e.currentTarget)} onKeyDown={keyDown}
-      aria-label="描述目标"
-      aria-controls={panel==='tools'?id:undefined} aria-autocomplete="list"
+      aria-label={scope?.label ?? '描述目标'} maxLength={scope?.maxLength} aria-invalid={scope?.invalid || undefined}
+      aria-controls={panel==='tools'?id:undefined} aria-autocomplete={scope ? undefined : 'list'}
       aria-activedescendant={panel==='tools' && matches.length ? id+'-'+active:undefined}/>
-    <button type="button" className="rf-disk" aria-label="模拟语音输入" title="模拟语音输入" aria-expanded={panel==='mic'}
-      onClick={()=>toggle('mic')}><Mic size={18} strokeWidth={1.65}/></button>
-    <button type="button" className="rf-disk rf-send" aria-label={ready?submitLabel:'语音示例'} title={ready?submitLabel:'语音示例'}
-      onClick={()=>ready ? submit() : toggle('voice')}>{ready ? <ArrowUp size={22}/> : <Wave/>}</button>
+    {!scope && <button type="button" className="rf-disk" aria-label="模拟语音输入" title="模拟语音输入" aria-expanded={panel==='mic'}
+      onClick={()=>toggle('mic')}><Mic size={18} strokeWidth={1.65}/></button>}
+    {ready || scope
+      ? <ComposerSubmit action={submitLabel} disabled={!ready} busy={scope?.busy} onSend={submit}/>
+      : <button type="button" className="rf-disk rf-send" aria-label="语音示例" title="语音示例"
+          onClick={()=>toggle('voice')}><Wave/></button>}
     {panel && <div className="rf-pop" data-panel={panel} ref={popup}>
-      <div className="rf-pop-title">{menuTitles[panel]}<button type="button" aria-label="关闭菜单" onClick={close}><X size={15}/></button></div>
+      <div className="rf-pop-title">{scope ? contextLabel : menuTitles[panel]}<button type="button" aria-label="关闭菜单" onClick={close}><X size={15}/></button></div>
       {panel==='context' && shortcuts.map(({panel,Icon})=><button key={panel} type="button" onClick={()=>show(panel)}>
         <Icon size={16}/><span>{menuTitles[panel]}</span><ChevronRight size={15}/>
       </button>)}
@@ -228,8 +258,9 @@ export function Composer({value,onChange,onSubmit,mode,placeholder,autoFocus}:Pr
         <code>{t.id}</code><span>{t.title}</span>
       </button>)}
       {panel==='tasks' && !tasks.length && <p role="status">没有可关联的工单</p>}
-      {panel==='examples' && examples.map(q=><button type="button" key={q} onClick={()=>insert(q)}>{q}</button>)}
+      {panel==='examples' && (scope?.snippets ?? examples).map(q=><button type="button" key={q} onClick={()=>insert(q)}>{q}</button>)}
+      {insertError && <p role="status">插入后将超过字数限制，请先精简内容。</p>}
       {(panel==='mic'||panel==='voice') && <VoiceSample key={panel} dictating={panel==='mic'} insert={insert}/>}
     </div>}
-  </div>
+  </ComposerFrame>
 }

@@ -5,8 +5,6 @@
 .rv summary::-webkit-details-marker {display:none}
 .rv button:not(:disabled):hover,.rv a:hover,.rv summary:hover {color:var(--accent)}
 .rv :focus-visible {outline:2px solid #ed713e;outline-offset:3px}
-.rv :is(.rv-primary,.rv-send) {background:#20211f;color:white;padding:0 17px;height:38px;border-radius:24px;font-weight:520}
-.rv :is(.rv-primary,.rv-send):not(:disabled):hover {background:#393b37;color:white}
 .rv .rv-small {border:1px solid var(--rule);border-radius:8px;padding:6px 11px;background:white;font-size:13px}
 .rv-select {position:relative;cursor:pointer;min-height:34px;padding:0 9px;border-radius:8px;white-space:nowrap}
 .rv-select:focus-within {outline:2px solid #ea7849}
@@ -18,19 +16,8 @@
 .rv-error {color:#b13816}
 .rv-hint button {font-weight:550;flex:none;color:var(--ink)}
 .rv-dot {flex:none;width:6px;height:6px;border-radius:100%;background:#9f9f96}
-.rv-entry {max-width:920px;padding-top:clamp(28px,7dvh,100px)}
-.rv-input {background:white;margin-top:clamp(26px,5dvh,49px);border:1px solid #dadad3;border-radius:24px;box-shadow:0 8px 32px #2b270e08,0 2px 6px #2b270e04;padding:16px;transition:box-shadow .2s}
-.rv-input:focus-within,.rv-compose:focus-within {border-color:#b4b4aa;box-shadow:0 8px 26px #2b270e0c}
-.rv-input>label {display:flex;align-items:center;gap:13px;color:var(--gray);padding:6px 8px 23px}
-.rv-input input {flex:1;min-width:0;font-size:17px;line-height:1.7;color:var(--ink);outline:none!important}
-.rv-form-tools {display:flex;align-items:center;gap:10px;font-size:13px}
-.rv-form-tools img,.rv-turn img {width:18px}
-.rv-form-tools label+label {color:var(--gray)}
-.rv-form-tools .rv-primary {margin-left:auto;font-size:14px;white-space:nowrap}
 
-.rv-entry .workflow-lead {gap:10px}
 .rv-trace {width:30%;flex:none;display:block;max-width:315px;overflow:visible;pointer-events:none}
-.rv-entry .rv-trace {width:27%}
 .rv-sheet {animation:rv-settle .5s cubic-bezier(.16,.85,.34,1)}
 .rv-trace.live .rv-sheet {animation:rv-settle 1.8s ease-in-out infinite alternate}
 .rv-thinking {animation:rv-pulse 1.5s ease-in-out infinite}
@@ -64,7 +51,7 @@
   margin:0 auto;
   padding-bottom:36px;
 }
-.rv-toolbar,.rv-kicker,.rv-meta,.rv-tabs,.rv-progress h2,.rv-switch,.rv-discussion header>div,.rv-compose>div,.rv-turn header,.rv-context {display:flex;align-items:center}
+.rv-toolbar,.rv-kicker,.rv-meta,.rv-tabs,.rv-progress h2,.rv-switch,.rv-context {display:flex;align-items:center}
 .rv-toolbar {gap:20px;justify-content:flex-end;min-height:30px;color:var(--soft-ink);font-size:13px;margin:2px 0 clamp(25px,4.7dvh,60px)}
 .rv-toolbar>a {margin-right:auto}
 .rv-toolbar>span {color:var(--gray);font-size:12px}
@@ -255,37 +242,10 @@
 .rv-context>code {margin-right:auto}
 .rv-discussion {overflow:hidden;position:sticky;top:var(--topbar);height:clamp(462px,calc(100dvh - 265px),900px);border-left:1px solid var(--rule);display:flex;flex-direction:column;padding-left:var(--gutter);animation:rv-open .24s ease-out}
 @keyframes rv-open {from {opacity:0;transform:translateX(10px)}}
-.rv-discussion>header {padding:17px 0}
-.rv-discussion header>div {gap:8px}
-.rv-discussion header img {width:22px}
-.rv-discussion header strong {font-weight:685;font-size:17px;letter-spacing:-.04em}
-.rv-discussion header span {font-size:12px;color:var(--gray);margin-left:3px}
-.rv-discussion header button {margin-left:auto;color:var(--gray);padding:6px;border-radius:50%}
-.rv-discussion header button:hover {background:var(--wash)}
 .rv-messages {flex:1;min-height:0;overflow-y:auto;padding-right:5px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cdccc5 transparent}
-.rv-welcome {margin:23px 0 10px}
-.rv-welcome h3 {font-weight:550;font-size:18px}
-.rv-welcome p {color:var(--gray);font:400 12px var(--font-mono);margin:10px 0 22px}
-.rv-welcome button {display:flex;justify-content:space-between;width:100%;padding:13px 0;font-size:14px;text-align:left;color:var(--soft-ink);border-top:1px solid var(--edge)}
-.rv-welcome button svg {color:#979990;transition:transform var(--motion)}
-.rv-welcome button:hover svg {transform:translate(2px,-2px);color:var(--accent)}
-.rv-turn {font-size:14px;line-height:1.82;margin:16px 0 25px;white-space:pre-wrap}
-.rv-turn>p {background:#eeede8;border-radius:16px 16px 4px 16px;padding:8px 14px;max-width:90%;width:fit-content;margin:0 0 18px auto}
-.rv-turn header {gap:7px;font-weight:610;margin-bottom:6px;font-size:13px}
-.rv-turn header img {width:16px}
+.rv-turn {font-size:14px;line-height:1.82;margin:12px 0 14px;white-space:pre-wrap}
 .rv-turn small {display:block;color:var(--gray);margin-top:10px}
 .rv-follow {margin-bottom:7px}
-.rv-discussion>footer {padding:18px 2px 9px}
-.rv-discussion>footer small {display:block;text-align:center;color:var(--gray);font-size:11px;margin-top:10px}
-.rv-compose {background:white;border-radius:21px;padding:13px;border:1px solid #deded9;box-shadow:0 6px 18px #30291f07,0 1px 4px #30291f04}
-.rv-compose textarea {resize:none;font-size:14px;width:100%;padding:1px 4px;outline:none!important;line-height:1.6}
-.rv-compose>div {justify-content:space-between}
-.rv-modes {display:flex;padding:3px;background:var(--wash);border-radius:16px;position:relative;isolation:isolate}
-.rv-modes:before {position:absolute;z-index:-1;content:'';top:3px;left:3px;bottom:3px;width:calc(50% - 3px);background:white;box-shadow:0 1px 4px #0001;border-radius:14px;transition:transform var(--motion)}
-.rv-modes:has(button:nth-child(2)[aria-pressed=true]):before {transform:translateX(100%)}
-.rv-modes button {font-size:12px;font-weight:555;color:var(--gray);padding:4px 0;justify-content:center;width:48px}
-.rv-modes button[aria-pressed=true] {color:var(--ink)}
-.rv .rv-send {width:32px;height:32px;padding:0;justify-content:center}
 
 @media (max-width:1180px) {
   .rv-detail {width:99%;--indent:128px}
@@ -309,10 +269,9 @@
   .rv-reading .rv-switch {min-height:55px}
   .rv-reading .rv-finding h2 {margin-bottom:9px}
   .rv-discussion {position:static;padding-left:0;border:none;border-top:1px solid var(--rule);height:auto;overflow:visible}
+  .rv-discussion .rf-thread-welcome {margin:0}
+  .rv-discussion .rf-thread-welcome h3,.rv-discussion .rf-thread-welcome p {display:none}
   .rv-messages {flex:auto;max-height:60dvh;min-height:120px}
-  .rv-welcome {margin:0}
-  .rv-welcome h3,.rv-welcome p {display:none}
-  .rv-welcome button {font-size:13px;padding:10px 0}
   .rv-matrix {display:block}
   .rv-matrix thead {display:none}
   .rv-matrix tr {display:grid;gap:8px;padding:22px 0}
@@ -325,8 +284,6 @@
   .rv-refs button {min-height:32px}
 }
 @media (max-width:700px) {
-  .rv-entry {padding-top:25px}
-  .rv-entry .rv-trace {display:none}
   .rv-hero {position:relative;display:block;margin-bottom:23px}
   .rv-hero .rv-trace,.discussing .rv-hero .rv-trace {position:absolute;width:99px;top:-11px;right:0}
   .rv-hero h1 {font-size:clamp(22px,4.8vw,28px);margin:17px 0 10px;line-height:1.55}
@@ -353,12 +310,6 @@
   .rv-context .rv-filename {width:100%}
   .rv-finding h2 {font-size:18px}
   .rv-explanation>footer {margin-bottom:19px}
-  .rv-form-tools {gap:4px;flex-wrap:wrap}
-  .rv-form-tools label {font-size:12px;padding:0 4px}
-  .rv-form-tools .rv-primary {font-size:13px;padding:0 11px}
-  .rv-input {padding:12px}
-  .rv-input>label {gap:9px;padding:4px 4px 20px}
-  .rv-input input {font-size:15px}
   .rv-list time,.rv-list a>svg:first-child,.rv-example a span:last-child,.rv-example a>svg:first-child {display:none}
   .rv-list a,.rv-example a {gap:10px}
   .rv-example a {padding:18px 0}
@@ -367,7 +318,6 @@
   .rv-mark {padding:0 3px}
 }
 @media(max-width:435px) {
-  .rv-form-tools .rv-primary {width:100%;justify-content:center;margin-top:6px}
   .rv-explanation>footer {gap:8px}
   .rv-explanation>footer small {order:3;width:100%}
   .rv-explanation>footer small+.rv-mark {margin-left:auto}

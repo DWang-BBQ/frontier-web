@@ -13,7 +13,7 @@
   color:var(--ink);
   overflow-wrap:anywhere;
 }
-.sdd :where(button,a,summary,.sdd-select,.sdd-hint,.sdd-error) {display:inline-flex;align-items:center;gap:7px}
+.sdd :where(button,a,summary,.sdd-hint,.sdd-error) {display:inline-flex;align-items:center;gap:7px}
 .sdd summary {list-style:none;cursor:pointer}
 .sdd summary::-webkit-details-marker {display:none}
 .sdd button:not(:disabled):hover,.sdd a:hover,.sdd summary:hover {color:var(--accent)}
@@ -41,9 +41,6 @@
 .sdd .sdd-cta-sm:not(:disabled):hover {background:var(--accent);color:white}
 .sdd .sdd-ghost {font-size:13px;color:var(--soft);padding:5px 0}
 .sdd .sdd-ghost:disabled {opacity:.36;cursor:not-allowed}
-.sdd-select {position:relative;cursor:pointer;min-height:32px;padding:0 8px;border-radius:9px;white-space:nowrap;font-size:13px;color:var(--soft)}
-.sdd-select:hover {background:var(--wash)}
-.sdd-select select {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .sdd-hint,.sdd-error {font-size:12.5px;color:var(--muted);margin:14px 0 0 2px;line-height:1.75;display:flex;flex-wrap:wrap}
 .sdd-hint svg,.sdd-error svg {flex:none}
 .sdd-error {color:#b53816}
@@ -53,11 +50,9 @@
 #sdd-connection :is(a,button) {color:var(--accent);font-weight:540}
 
 /* New SDD task */
-.sdd-entry {max-width:920px;margin:0 auto;padding:clamp(28px,7dvh,100px) 0 56px}
-.sdd-trace {width:28%;max-width:258px;flex:none;display:block;pointer-events:none}
 .sdd-ink {opacity:0}
 @media (prefers-reduced-motion:no-preference) {
-  .sdd-entry:has(.sdd-form textarea:focus) .sdd-ink {
+  .sdd:has(.sdd-form textarea:focus) .sdd-ink {
     stroke-dasharray:.22 1;animation:sdd-write .72s cubic-bezier(.4,0,.3,1);
   }
 }
@@ -67,21 +62,9 @@
   to {opacity:0;stroke-dashoffset:-1}
 }
 
-.sdd-form {
-  background:white;margin-top:clamp(28px,5dvh,48px);
-  border:1px solid #dadad3;border-radius:24px;box-shadow:0 8px 32px #2b270e08,0 2px 6px #2b270e04;
-  padding:18px 17px 15px;transition:border-color .2s,box-shadow .2s;
-}
-.sdd-form:focus-within,.sdd-composer:focus-within {border-color:#b4b4aa;box-shadow:0 8px 26px #2b270e0c}
-.sdd-form textarea {
-  width:100%;resize:none;min-height:74px;max-height:220px;field-sizing:content;
-  font:400 17px/1.7 var(--font-ui);color:var(--ink);
-  outline:none!important;background:transparent;padding:3px 8px 18px;
-}
-.sdd-form textarea::placeholder {color:#9b9d95}
-.sdd-form.dragging {outline:1.5px dashed var(--accent);outline-offset:4px;background:#fff8f3}
+.sdd-form.dragging .rf-composer {outline:1.5px dashed var(--accent);outline-offset:4px;background:#fff8f3}
 .sdd-form.dragging>* {pointer-events:none}
-.sdd-attachments {display:grid;gap:6px;margin:0 4px 14px;min-width:0}
+.sdd-attachments {display:grid;gap:6px;margin:12px 5px 0;min-width:0}
 .sdd-attachment {position:relative;background:var(--wash);border-radius:12px;padding:2px 12px;min-width:0}
 .sdd-attachment summary {width:100%;min-width:0;min-height:36px;padding-right:33px;font-size:13px}
 .sdd-attachment summary span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -91,9 +74,6 @@
 .sdd-attachment pre {font:400 13px/1.75 var(--font-ui);white-space:pre-wrap;overflow-wrap:anywhere;max-height:230px;overflow:auto;margin:4px 0 10px;padding:10px 0;border-top:1px solid var(--line);color:var(--soft)}
 .sdd-attachment>button {position:absolute;right:6px;top:5px;padding:7px;color:var(--soft)}
 .sdd-origin .sdd-quote {max-height:50vh;overflow:auto}
-.sdd-form-tools {display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:4px}
-.sdd-form-tools img {width:16px}
-.sdd-form-tools .sdd-cta {margin-left:auto}
 .sdd-adv {
   display:flex;align-items:center;gap:20px;flex-wrap:wrap;
   margin-top:12px;padding-top:12px;border-top:1px solid var(--faint);
@@ -127,8 +107,6 @@
 
 .sdd .sdd-cta.secondary {background:transparent;border:1px solid #d9d9d3;color:var(--ink)}
 .sdd .sdd-cta.secondary:not(:disabled):hover {background:var(--wash);color:var(--ink);border-color:#bdbdb5}
-.sdd-select:focus-within {outline:2px solid #ed713e}
-.sdd-select {min-width:0;max-width:100%;white-space:normal}
 .sdd-help summary:before {content:'›';font-size:18px}
 .sdd-help[open] summary:before {transform:rotate(90deg)}
 
@@ -433,48 +411,14 @@
   display:flex;flex-direction:column;min-height:0;min-width:0;
   border-left:1px solid var(--line);background:#f6f5f1;animation:sdd-slide .22s var(--ease)
 }
-.sdd-drawer-head,.sdd-drawer-scope {display:flex;align-items:center;gap:9px;padding:20px 22px}
-.sdd-drawer-head img {width:22px}
-.sdd-drawer-head strong {font-size:16px;font-weight:610;letter-spacing:-.02em}
-.sdd-drawer-head span {font-size:12px;color:var(--muted)}
-.sdd-drawer-head button {margin-left:auto;padding:7px;border-radius:50%;color:var(--soft)}
-.sdd-drawer-head button:hover {background:#e7e6e1}
 .sdd-drawer-scope {
-  justify-content:space-between;padding:10px 14px;margin:0 20px;
+  display:flex;align-items:center;gap:9px;justify-content:space-between;padding:10px 14px;margin:0 20px;
   background:#ebeae4;border-radius:10px;color:var(--soft);font-size:13px
 }
 .sdd-drawer-scope button {color:var(--muted);font-size:12px;flex:none}
+.sdd-drawer {--thread-pad:20px}
 .sdd-drawer-log {flex:1;min-height:0;overflow-y:auto;padding:22px;scrollbar-width:thin}
-.sdd-welcome {margin-top:clamp(8px,4.5vh,60px)}
-.sdd-welcome h3 {font-size:20px;line-height:1.55;font-weight:590;margin-bottom:8px;text-wrap:balance}
-.sdd-welcome p {font-size:14px;color:var(--muted);line-height:1.75;margin-bottom:22px}
-.sdd-welcome button {
-  display:flex;justify-content:space-between;width:100%;padding:15px 0;
-  font-size:14px;text-align:left;line-height:1.7;color:var(--body);border-top:1px solid var(--line)
-}
-.sdd-welcome button svg {color:#878982;flex:none}
 .sdd-turns {display:grid;gap:24px}
-.sdd-turn-q {margin-left:auto;width:fit-content;max-width:93%;font-size:14px;line-height:1.7;padding:11px 15px;border-radius:18px 18px 4px 18px;background:#eae9e2}
-.sdd-turn-a {margin-top:12px;font-size:14px;line-height:1.85;color:var(--body);white-space:pre-wrap}
-.sdd-turn-meta {display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:12px;color:var(--muted)}
-.sdd-turn-meta button {margin-left:auto;color:var(--muted)}
-.sdd-drawer-foot {flex:none;padding:12px 18px 14px}
-.sdd-composer {
-  border:1px solid #ddddd6;border-radius:22px;background:white;box-shadow:0 4px 14px #24231b07;
-  padding:13px;transition:border-color .2s,box-shadow .2s
-}
-.sdd-composer textarea {
-  width:100%;resize:none;font:400 14px/1.7 var(--font-ui);padding:0 2px;
-  color:var(--ink);background:transparent;outline:none!important;min-height:52px;max-height:150px;field-sizing:content
-}
-.sdd-composer-bar {display:flex;align-items:center;justify-content:space-between;margin-top:9px}
-.sdd-mode-pair {display:inline-flex;align-items:center;background:var(--wash);border-radius:24px;padding:3px}
-.sdd-mode-pair button {height:28px;padding:0 13px;border-radius:18px;font-size:13px;color:var(--soft)}
-.sdd-mode-pair button[aria-pressed=true] {background:white;box-shadow:0 1px 4px #0001;color:var(--ink);font-weight:560}
-.sdd .sdd-send {width:33px;height:33px;padding:0;justify-content:center;border-radius:50%;background:#191a18;color:white}
-.sdd .sdd-send:not(:disabled):hover {background:var(--accent);color:white}
-.sdd .sdd-send:disabled {opacity:.32;cursor:not-allowed}
-.sdd-composer-note {margin-top:9px;font-size:12px;color:var(--muted);line-height:1.5;text-align:center}
 
 .sdd-reader {container:sdd-reader / inline-size}
 @media (max-width:1150px) {
@@ -536,22 +480,12 @@
   .sdd-actions .sdd-cta {gap:3px;padding-inline:9px}
 }
 @media (max-width:700px) {
-  .sdd-entry {padding:24px 0 40px}
-  .sdd-form {padding:15px;border-radius:18px}
-  .sdd-form textarea {padding:0;font-size:15px}
-  .sdd-form-tools {gap:5px}
-  .sdd-form-tools .sdd-cta {width:100%;margin-top:10px}
-  .sdd-select {font-size:12px;padding:0 4px;gap:4px}
   .sdd-example a,.sdd-list a {gap:10px}
   .sdd-example a>svg,.sdd-example a span:last-of-type,.sdd-list time,.sdd-list a>svg {display:none}
 }
 @media (max-width:520px) {
-  .sdd-entry-head.workflow-lead {gap:8px}
   .sdd-guides {display:none}
   .sdd-stroke {stroke-width:3}
-}
-@media (max-width:365px) {
-  .sdd-entry-head h1 {font-size:6.1vw}
 }
 @media (prefers-reduced-motion:reduce) {
   .sdd *,.sdd *::before,.sdd *::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
