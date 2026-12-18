@@ -6,6 +6,8 @@ import {
 } from './model'
 
 interface Props {
+  fileFunctions: GraphNode[]
+  onFocusFunction: (id: string) => void
   graph: GraphData
   focus: GraphNode
   upstream: GraphEdge[]
@@ -30,6 +32,7 @@ function shortDir(path: string) {
 }
 
 type BranchProps = {
+  isFunction: boolean
   side: 'up' | 'down'
   edges: GraphEdge[]
   nodes: Map<string, GraphNode>
@@ -37,12 +40,12 @@ type BranchProps = {
   onSelect: Props['onSelect']
 }
 
-function Branch({ side, edges, nodes, path, onSelect }: BranchProps) {
+function Branch({ isFunction, side, edges, nodes, path, onSelect }: BranchProps) {
   const drawer = useRef<HTMLDialogElement>(null)
   const [search, setSearch] = useState<string | null>(null)
   const [hovered, setHovered] = useState<GraphEdge | null>(null)
   const up = side === 'up'
-  const title = up ? '上游引用' : '下游依赖'
+  const title = isFunction ? (up ? '调用方' : '被调函数') : (up ? '上游引用' : '下游依赖')
   const traced = (e: GraphEdge) => path.some(p => e.source === p.source && e.target === p.target && e.relation === p.relation)
   const ordered = path.length ? [...edges.filter(traced), ...edges.filter(e => !traced(e))] : edges
   const visible = ordered.slice(0, MAX_PER_SIDE)
@@ -67,7 +70,9 @@ function Branch({ side, edges, nodes, path, onSelect }: BranchProps) {
           onFocus={() => setHovered(e)} onBlur={() => setHovered(null)}
           onClick={() => onSelect(peer.id)}>
           <FileCode2 size={14}/>
-          <code>{peer.label}</code>
+          {isFunction ? <span className="gf-peer-fn">
+            <code>{peer.label}</code><small>{peer.source_file.split('/').pop()}</small>
+          </span> : <code>{peer.label}</code>}
           <small>{relation}{e.weight > 1 && ' × ' + e.weight}{e.confidence !== 'EXTRACTED' && ' · ' + (e.confidence === 'INFERRED' ? '推断' : '待确认')}</small>
         </button>
       })}
@@ -122,7 +127,7 @@ function Branch({ side, edges, nodes, path, onSelect }: BranchProps) {
 }
 
 export function FocusFlowCanvas({
-  graph, focus, upstream, downstream, extractedOnly, trail, pathResult,
+  fileFunctions, onFocusFunction, graph, focus, upstream, downstream, extractedOnly, trail, pathResult,
   onSelect, onCopy, onClearPath, onSetPathSource, onTraceToNode, onVisit, taskId,
 }: Props) {
   const [details, setDetails] = useState(false)
@@ -130,10 +135,11 @@ export function FocusFlowCanvas({
   const nodeMap = new Map(graph.nodes.map(n => [n.id, n]))
   const community = graph.communities.find(c => c.id === focus.community)
   const path = pathResult?.kind === 'path' && pathResult.found ? pathResult.edges : []
-  const peers = { nodes: nodeMap, path, onSelect }
+  const isFunction = graph.level === 'function'
+  const peers = { isFunction, nodes: nodeMap, path, onSelect }
   const file = focus.source_file || focus.id
   const location = file + (focus.source_location ? ':' + focus.source_location.replace(/^L(?=\d)/, '') : '')
-  const symbols = [...new Set(focus.symbols)]
+  const symbols = [...new Set(focus.symbols)].filter(sym => !fileFunctions.some(fn => fn.symbol === sym))
 
   return <div className="gf-flow-wrap">
     {trail.length > 1 && <div className="gf-trail" aria-label="探索轨迹">
@@ -152,8 +158,8 @@ export function FocusFlowCanvas({
 
     {pathResult?.kind === 'path' && pathResult.found && pathResult.node_ids.length > 1 && <div className="gf-chain-strip">
       <div className="gf-chain-head">
-        <strong>{pathResult.directed ? '最短调用路径' : '最短关联路径'}</strong>
-        <span>{pathResult.edges.length} 跳 · {pathResult.directed ? '有向依赖链' : '无向关联路径'}</span>
+        <strong>{isFunction ? '最短调用路径' : pathResult.directed ? '最短依赖路径' : '最短关联路径'}</strong>
+        <span>{pathResult.edges.length} 跳 · {isFunction ? '有向调用链' : pathResult.directed ? '有向依赖链' : '无向关联路径'}</span>
         <button type="button" onClick={onClearPath}>清除路径</button>
       </div>
       <div className="gf-chain-nodes">
@@ -164,10 +170,10 @@ export function FocusFlowCanvas({
           return <span key={nid + idx} className="gf-chain-hop">
             <button type="button" className={nid === focus.id ? 'active' : undefined} onClick={() => onSelect(nid)}>
               <strong>{node.label}</strong>
-              {shortDir(node.source_file) && <small>{shortDir(node.source_file)}</small>}
+              <small>{isFunction ? node.source_file.split('/').pop() : shortDir(node.source_file)}</small>
             </button>
             {edge && <span className="gf-chain-arrow">
-              <small>{RELATION_LABELS[edge.relation] || edge.relation}</small>
+              <small>{edge.confidence === 'EXTRACTED' ? RELATION_LABELS[edge.relation] || edge.relation : CONFIDENCE_LABELS[edge.confidence]}</small>
               <ArrowRight size={13} style={edge.target === nid ? { transform: 'rotate(180deg)' } : undefined}/>
             </span>}
           </span>
@@ -177,8 +183,8 @@ export function FocusFlowCanvas({
 
     <div className="gf-flow-board">
       <Branch side="up" edges={upstream} {...peers}/>
-      <h3>当前模块</h3>
-      <article className="gf-center-card" aria-label="当前聚焦模块">
+      <h3>{isFunction ? '当前函数' : '当前模块'}</h3>
+      <article className={'gf-center-card' + (isFunction ? ' gf-function' : '')} aria-label={isFunction ? '当前聚焦函数' : '当前聚焦模块'}>
         <div className="gf-center-kicker">{shortDir(file) || community?.label || focus.community}</div>
         <h2>{focus.label}</h2>
         <button type="button" className="gf-file-path" title={'复制路径 · ' + location}
@@ -203,10 +209,18 @@ export function FocusFlowCanvas({
       <code>{location}</code>
       {focus.note && <p>{focus.note}</p>}
       <div className="gf-insp-links">
-        <button type="button" onClick={() => onTraceToNode(focus.id)}><Route size={13}/>追踪到此模块</button>
+        <button type="button" onClick={() => onTraceToNode(focus.id)}><Route size={13}/>追踪到此{isFunction ? '函数' : '模块'}</button>
         <button type="button" onClick={() => onVisit('sdd', focus.task || taskId)}>SDD 开发<ArrowUpRight size={13}/></button>
         <button type="button" onClick={() => onVisit('review', focus.task || taskId)}>Review<ArrowUpRight size={13}/></button>
         <button type="button" onClick={() => onVisit('dt', focus.task || taskId)}>DT 门禁<ArrowUpRight size={13}/></button>
+      </div>
+    </section>}
+    {fileFunctions.length > 0 && <section className="gf-module-info">
+      <header><strong>文件内函数</strong>{fileFunctions.length} 个 · 点击查看调用关系</header>
+      <div className="gf-symbols">
+        {fileFunctions.map(fn => <button key={fn.id} type="button" onClick={() => onFocusFunction(fn.id)}>
+          <code>{fn.label}</code>
+        </button>)}
       </div>
     </section>}
     {symbols.length > 0 && <section className="gf-module-info">

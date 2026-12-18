@@ -87,7 +87,7 @@ export function useGraphify() {
     return graphifyRequest<GraphifyRun>('/' + id)
   }
 
-  async function query(id: string, body: { kind: 'bfs' | 'path' | 'explain'; query?: string; source?: string; target?: string; depth?: number }) {
+  async function query(id: string, body: { level?: 'file' | 'function'; kind: 'bfs' | 'path' | 'explain'; query?: string; source?: string; target?: string; depth?: number }) {
     return graphifyRequest<GraphQueryResult>(`/${id}/query`, body)
   }
 

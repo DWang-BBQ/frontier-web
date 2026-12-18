@@ -59,6 +59,8 @@ export interface GraphNode {
   symbols: string[]
   symbol_count?: number
   note: string
+  call_score?: number
+  shared?: boolean
   task?: string
   in_degree: number
   out_degree: number
@@ -117,7 +119,97 @@ export interface GraphStats {
   confidence: Record<Confidence, number>
 }
 
+export interface CallGraph {
+  nodes: Pick<GraphNode, 'id' | 'label' | 'source_file' | 'source_location' | 'community'>[]
+  edges: GraphEdge[]
+  community_labels?: Record<string, string>
+}
+
+// Reuse the navigation and path controls, keeping the two node ID spaces separate.
+export function functionGraph(files: GraphData): GraphData {
+  const calls = files.call_graph
+  const owners = new Map(files.nodes.map(n => [n.source_file, n]))
+  const nodes: GraphNode[] = (calls?.nodes ?? []).map(fn => ({
+    ...fn, label: fn.label + '()', file_type: 'function', language: owners.get(fn.source_file)?.language ?? '',
+    task: owners.get(fn.source_file)?.task, symbol: fn.label, symbols: [], note: '',
+    degree: 0, in_degree: 0, out_degree: 0, x: 0, y: 0, call_score: 0,
+  }))
+  const byId = new Map(nodes.map(n => [n.id, n]))
+  const edges = (calls?.edges ?? []).filter(e => e.relation === 'calls' && byId.has(e.source) && byId.has(e.target))
+  for (const edge of edges) {
+    const src = byId.get(edge.source)!
+    const dst = byId.get(edge.target)!
+    src.out_degree++
+    dst.in_degree++
+    if (src.community === dst.community) src.call_score = (src.call_score ?? 0) + 1
+  }
+  for (const n of nodes) {
+    n.degree = n.in_degree + n.out_degree
+    n.shared = n.in_degree >= 4 && !n.out_degree
+    // Prefer internal orchestration, then entry points. Cap fan-out and fan-in.
+    n.call_score = 2 * Math.min(n.call_score ?? 0, 5) + Math.min(n.out_degree, 5)
+      + (n.in_degree && n.out_degree ? 3 : 0) + (n.in_degree && !n.shared ? 1 : 0)
+  }
+  nodes.sort(byCallPriority)
+  return { ...files, level: 'function', nodes, edges, god_nodes: [], bridges: [] }
+}
+
+export function byCallPriority(a: GraphNode, b: GraphNode) {
+  return Number(!!a.shared) - Number(!!b.shared) || (b.call_score ?? 0) - (a.call_score ?? 0)
+    || a.label.localeCompare(b.label)
+}
+
+// Grow one bounded, cycle-free chain around a representative function.
+// Every displayed arrow must be backed by the exact directed pair.
+export function moduleChains(graph: GraphData) {
+  const up = new Map<string, GraphEdge[]>()
+  const down = new Map<string, GraphEdge[]>()
+  for (const n of graph.nodes) {
+    up.set(n.id, [])
+    down.set(n.id, [])
+  }
+  for (const e of graph.edges) {
+    up.get(e.target)?.push(e)
+    down.get(e.source)?.push(e)
+  }
+  const byId = new Map(graph.nodes.map(n => [n.id, n]))
+  const chains = new Map<string, GraphNode[]>()
+  const considered = new Map<string, number>()
+  const scores = new Map<string, number>()
+  for (const anchor of graph.nodes) {
+    const count = considered.get(anchor.community) ?? 0
+    if (count >= 24 || !anchor.degree || anchor.shared) continue
+    considered.set(anchor.community, count + 1)
+    const chain = [anchor]
+    const extend = (before: boolean) => {
+      const tip = before ? chain[0] : chain[chain.length - 1]
+      const edges = (before ? up : down).get(tip.id) ?? []
+      const choices = edges.map(edge => ({ node: byId.get(before ? edge.source : edge.target)!, edge }))
+        .filter(c => c.node.community === anchor.community && !c.node.shared && !chain.includes(c.node))
+        .sort((a, b) => Number(b.edge.confidence === 'EXTRACTED') - Number(a.edge.confidence === 'EXTRACTED')
+          || byCallPriority(a.node, b.node))
+      if (!choices.length) return false
+      if (before) chain.unshift(choices[0].node)
+      else chain.push(choices[0].node)
+      return true
+    }
+    while (chain.length < 6) {
+      const grew = extend(true)
+      if (chain.length === 6 || (!extend(false) && !grew)) break
+    }
+    const score = chain.length * 4 + new Set(chain.map(n => n.source_file)).size
+      + chain.reduce((sum, n) => sum + Math.min(5, n.call_score ?? 0), 0)
+    if (chain.length > 1 && score > (scores.get(anchor.community) ?? 0)) {
+      scores.set(anchor.community, score)
+      chains.set(anchor.community, chain)
+    }
+  }
+  return chains
+}
+
 export interface GraphData {
+  call_graph?: CallGraph
+  level?: 'function'
   layout_version?: number
   repo: string
   engine: string
@@ -206,17 +298,26 @@ export function localGraphQuery(
   const outAdj = new Map<string, GraphEdge[]>()
   const inAdj = new Map<string, GraphEdge[]>()
   const undir = new Map<string, Array<{ next: string; edge: GraphEdge }>>()
+  for (const id of byId.keys()) {
+    outAdj.set(id, [])
+    inAdj.set(id, [])
+    undir.set(id, [])
+  }
   for (const e of graph.edges) {
-    outAdj.set(e.source, [...(outAdj.get(e.source) ?? []), e])
-    inAdj.set(e.target, [...(inAdj.get(e.target) ?? []), e])
-    undir.set(e.source, [...(undir.get(e.source) ?? []), { next: e.target, edge: e }])
-    undir.set(e.target, [...(undir.get(e.target) ?? []), { next: e.source, edge: e }])
+    outAdj.get(e.source)?.push(e)
+    inAdj.get(e.target)?.push(e)
+    undir.get(e.source)?.push({ next: e.target, edge: e })
+    undir.get(e.target)?.push({ next: e.source, edge: e })
   }
 
   const resolve = (ref?: string) => {
     const key = (ref ?? '').trim()
     if (!key) return ''
     if (byId.has(key)) return key
+    if (graph.level === 'function') {
+      const matches = graph.nodes.filter(n => n.symbol === key.replace(/\(\)$/, ''))
+      return matches.length === 1 ? matches[0].id : ''
+    }
     const low = key.toLowerCase()
     for (const n of graph.nodes) {
       if (n.label.toLowerCase() === low || n.source_file.toLowerCase() === low) return n.id
@@ -234,37 +335,47 @@ export function localGraphQuery(
     if (src === dst) return { kind: 'path', found: true, directed: true, node_ids: [src], edges: [], summary: `起点与终点均为 ${byId.get(src)!.label}。` }
 
     const runBfs = (directed: boolean) => {
-      const queue: Array<{ cur: string; nodes: string[]; edges: GraphEdge[] }> = [{ cur: src, nodes: [src], edges: [] }]
-      const seen = new Set([src])
-      while (queue.length) {
-        const { cur, nodes, edges } = queue.shift()!
+      const queue = [src]
+      const parents = new Map<string, { prev: string; edge: GraphEdge }>()
+      for (const cur of queue) {
         const nexts = directed
           ? (outAdj.get(cur) ?? []).map(edge => ({ next: edge.target, edge }))
           : (undir.get(cur) ?? [])
         for (const { next, edge } of nexts) {
-          if (seen.has(next)) continue
-          const nextNodes = [...nodes, next]
-          const nextEdges = [...edges, edge]
-          if (next === dst) return { nodes: nextNodes, edges: nextEdges }
-          seen.add(next)
-          queue.push({ cur: next, nodes: nextNodes, edges: nextEdges })
+          if (next === src || parents.has(next)) continue
+          parents.set(next, { prev: cur, edge })
+          if (next === dst) {
+            const nodes = [dst]
+            const edges: GraphEdge[] = []
+            let step = dst
+            while (step !== src) {
+              const parent = parents.get(step)!
+              edges.push(parent.edge)
+              nodes.push(parent.prev)
+              step = parent.prev
+            }
+            return { nodes: nodes.reverse(), edges: edges.reverse() }
+          }
+          queue.push(next)
         }
       }
       return null
     }
 
     const directedHit = runBfs(true)
-    const hit = directedHit ?? runBfs(false)
+    const hit = directedHit ?? (graph.level === 'function' ? null : runBfs(false))
     if (!hit) {
       return {
         kind: 'path', found: false, directed: false, node_ids: [src, dst], edges: [],
-        summary: `${byId.get(src)!.label} 与 ${byId.get(dst)!.label} 之间暂无连通路径。`,
+        summary: graph.level === 'function'
+          ? `未找到从 ${byId.get(src)!.label} 到 ${byId.get(dst)!.label} 的有向调用链。`
+          : `${byId.get(src)!.label} 与 ${byId.get(dst)!.label} 之间暂无连通路径。`,
       }
     }
     const chain = hit.nodes.map(id => byId.get(id)!.label).join(' → ')
     return {
       kind: 'path', found: true, directed: !!directedHit, node_ids: hit.nodes, edges: hit.edges,
-      summary: `共 ${hit.edges.length} 跳（${directedHit ? '有向依赖链' : '无向连通路径'}）：${chain}`,
+      summary: `共 ${hit.edges.length} 跳（${graph.level === 'function' ? '函数调用链' : directedHit ? '有向依赖链' : '无向连通路径'}）：${chain}`,
     }
   }
 
@@ -278,7 +389,7 @@ export function localGraphQuery(
       kind: 'explain',
       node_ids: [id, ...ups.map(e => e.source), ...downs.map(e => e.target)],
       edges: [...ups, ...downs],
-      summary: `${node.label}（${node.source_file}）：上游 ${ups.length} 处调用，下游 ${downs.length} 处依赖。${node.note}`,
+      summary: `${node.label}（${node.source_file}）：上游 ${ups.length} 处引用，下游 ${downs.length} 处依赖。${node.note}`,
     }
   }
 
@@ -294,8 +405,7 @@ export function localGraphQuery(
   const maxDepth = Math.max(1, Math.min(3, opts.depth ?? 2))
   const seen = new Set(seeds)
   const queue = seeds.map(id => ({ id, dist: 0 }))
-  while (queue.length) {
-    const { id, dist } = queue.shift()!
+  for (const { id, dist } of queue) {
     if (dist >= maxDepth) continue
     for (const { next } of undir.get(id) ?? []) {
       if (!seen.has(next)) {
@@ -425,7 +535,43 @@ const sampleEdges: GraphEdge[] = [
   { source: 'docs/feature/pimc_energy_saving.md', target: 'src/hal/xhac_ipc.c', relation: 'references', confidence: 'INFERRED', weight: 1 },
 ]
 
+const sampleCalls: CallGraph = {
+  nodes: sampleNodes.flatMap(file => file.symbols.map(label => ({
+    id: label, label, source_file: file.source_file, community: file.community,
+    source_location: label === file.symbol ? file.source_location : '',
+  }))),
+  edges: [
+    ['rf_apply_config', 'rf_set_band'],
+    ['rf_set_band', 'fsm_transition'],
+    ['rf_apply_config', 'rf_process_block'],
+    ['rf_apply_config', 'PimcEnergyExit'],
+    ['PimcEnergyExit', 'OmPimcIpcConflictCheck'],
+    ['OmPimcIpcConflictCheck', 'XhacSendIpc'],
+    ['fsm_transition', 'dpd_stage_coeff'],
+    ['fsm_transition', 'reg_read'],
+    ['fsm_on_overdrive', 'fsm_fallback_bypass'],
+    ['fsm_fallback_bypass', 'trigger_safe_fallback'],
+    ['dpd_stage_coeff', 'dpd_commit_lut_bank'],
+    ['dpd_commit_lut_bank', 'wait_hw_ack'],
+    ['wait_hw_ack', 'hw_poll_ready'],
+    ['hw_poll_ready', 'reg_read'],
+    ['dpd_commit_lut_bank', 'reg_write'],
+    ['dpd_commit_lut_bank', 'trigger_safe_fallback', 'INFERRED'],
+    ['pa_overdrive_isr', 'fsm_on_overdrive', 'INFERRED'],
+    ['trigger_safe_fallback', 'reg_write'],
+    ['rf_process_block', 'cfr_apply_clip'],
+    ['rf_process_block', 'dpd_eval_gmp'],
+    ['rf_process_block', 'rf_capture_read'],
+    ['rf_process_block', 'update_thermal_env'],
+    ['rf_capture_read', 'fb_align_delay'],
+    ['rf_capture_read', 'reg_read'],
+  ].map(([source, target, confidence]) => ({
+    source, target, confidence: confidence ? 'INFERRED' : 'EXTRACTED', weight: 1, relation: 'calls',
+  })),
+}
+
 export const sampleGraphData: GraphData = {
+  call_graph: sampleCalls,
   repo: 'RF-Lab/rf_dpd_core',
   engine: 'example',
   source_note: '离线示例图谱 · 基于 Graphify 规范（12 节点 · 4 社区 · 含跨社区耦合与置信度标注）',

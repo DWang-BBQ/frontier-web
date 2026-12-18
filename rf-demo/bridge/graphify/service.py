@@ -31,6 +31,7 @@ class CreateGraphify(GraphifyInput):
 
 
 class GraphQuery(GraphifyInput):
+    level: Literal["auto", "file", "function"] = "auto"
     kind: Literal["bfs", "path", "explain"] = "bfs"
     query: str = Field(default="", max_length=240)
     source: str = Field(default="", max_length=320)
@@ -320,7 +321,7 @@ class GraphifyStore:
             raise HTTPException(404, "找不到已归一化的图谱数据。")
         try:
             return analyzer.query_graph(
-                graph, body.kind, query=body.query, source=body.source, target=body.target, depth=body.depth
+                graph, body.kind, query=body.query, source=body.source, target=body.target, depth=body.depth, level=body.level
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc

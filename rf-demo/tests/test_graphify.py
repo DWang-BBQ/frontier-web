@@ -249,3 +249,76 @@ class GraphifyBridgeTest(unittest.TestCase):
         path = analyzer.query_graph(graph, "path", source="sym_0_0", target="sym_3_0")
         self.assertTrue(path["found"])
         self.assertEqual(len(path["node_ids"]), 4)
+
+    def test_static_function_paths_keep_local_steps_and_exclude_unrelated_calls(self):
+        src = self.repo / "src/fsm"
+        (src / "pub.h").write_text("#define RF_MAX 8\n")
+        (src / "common.c").write_text("void trace_event(void) {}\n")
+        for i in range(8):
+            (src / f"worker{i}.c").write_text(
+                f'#include "pub.h"\nvoid worker_{i}(void) {{ trace_event(); }}\n')
+        (src / "lut.c").write_text("void lut_apply(void) {}\nvoid lut_reset(void) {}\n")
+        (src / "control.c").write_text(
+            '#include "pub.h"\nvoid lut_reset(void);\n'
+            'static void stage(void) { if (ready()) { lut_apply(); } }\n'
+            'void dpd_run(void) { /* lut_reset(); */ log("lut_reset() }"); stage(); }\n'
+            'void dpd_stop(void) { lut_reset(); }\n')
+        uid = self.post("", {"project": PROJECT, "mode": "static"}).json()["id"]
+        self.wait()
+        graph = self.client.get(f"{API}/{uid}").json()["graph"]
+        by_file = {n["label"]: n for n in graph["nodes"]}
+        self.assertTrue(by_file["pub.h"]["shared"])
+        self.assertTrue(by_file["common.c"]["shared"])
+        self.assertEqual(graph["god_nodes"][0]["label"], "control.c")
+        labels = {n["id"]: n["label"] for n in graph["call_graph"]["nodes"]}
+
+        def path(a, b):
+            response = self.post(f"/{uid}/query", {"kind": "path", "source": a, "target": b, "level": "function"})
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        hit = path("dpd_run", "lut_apply")
+        self.assertEqual([labels[node] for node in hit["node_ids"]], ["dpd_run", "stage", "lut_apply"])
+        self.assertTrue(all(e["confidence"] == "INFERRED" for e in hit["edges"]))
+        self.assertFalse(path("lut_apply", "dpd_run")["found"])
+        self.assertFalse(path("dpd_run", "lut_reset")["found"])
+
+    def test_dense_calls_preserve_symbols_before_file_merge_and_truncation(self):
+        from bridge.graphify import analyzer
+        files = {"entry": ["start"], "ctrl": ["run", "stage", "stop"], "lut": ["apply", "reset"]}
+        files.update({f"helper{i}": [f"a{i}", f"b{i}"] for i in range(130)})
+        nodes = [{"id": name, "label": name, "source_file": f"{file}.c", "community": 7,
+                  "community_name": "Control", "kind": "function"}
+                 for file, names in files.items() for name in names]
+        links = [{"source": a, "target": b, "relation": "calls", "confidence": "EXTRACTED"}
+                 for a, b in [("start", "run"), ("run", "stage"), ("stage", "apply"),
+                              ("stop", "reset"), ("a99", "b99")]]
+        links.append({"source": "run", "target": "stop", "relation": "references"})
+        graph = analyzer.normalize_graph({"nodes": nodes, "links": links})
+        self.assertTrue(graph["aggregated"])
+        self.assertGreater(graph["truncated"], 0)
+        self.assertEqual(graph["communities"][0]["label"], "Control")
+        self.assertEqual(len(graph["call_graph"]["nodes"]), len(nodes))
+        self.assertEqual(len(graph["call_graph"]["edges"]), 5)
+        path = analyzer.query_graph(graph, "path", source="start", target="apply")
+        self.assertEqual(path["node_ids"], ["start", "run", "stage", "apply"])
+        self.assertFalse(analyzer.query_graph(graph, "path", source="start", target="reset")["found"])
+        self.assertTrue(analyzer.query_graph(graph, "path", source="entry.c", target="lut.c")["found"])
+
+    def test_file_edges_are_not_function_edges_and_duplicate_names_require_ids(self):
+        from bridge.graphify import analyzer
+        files = [{"id": f, "source_file": f, "label": f, "symbols": ["init"]} for f in ["a.c", "b.c"]]
+        old = analyzer.normalize_graph({"nodes": files, "links": [{"source": "a.c", "target": "b.c", "relation": "calls"}]})
+        self.assertFalse(old["call_graph"]["nodes"])
+        for name in ("a", "b"):
+            (self.repo / f"{name}.c").write_text(
+                f"static void init(void) {{}}\nvoid start_{name}(void) {{ init(); }}\n")
+        graph = analyzer.normalize_graph(analyzer.build_static_graph(self.repo, self.repo))
+        with self.assertRaisesRegex(ValueError, "同名函数"):
+            analyzer.query_graph(graph, "path", source="start_a", target="init")
+        calls = graph["call_graph"]
+        by_id = {n["id"]: n for n in calls["nodes"]}
+        local = [e for e in calls["edges"] if by_id[e["target"]]["label"] == "init"]
+        self.assertEqual(len(local), 2)
+        for e in local:
+            self.assertEqual(by_id[e["source"]]["source_file"], by_id[e["target"]]["source_file"])

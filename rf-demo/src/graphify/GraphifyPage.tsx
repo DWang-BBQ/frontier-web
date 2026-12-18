@@ -15,7 +15,7 @@ import { LaunchComposer } from '../ComposerFrame'
 import { GraphTrace } from './GraphTrace'
 import {
   COMMUNITY_COLORS, CONFIDENCE_LABELS, ENGINE_LABELS, MODE_LABELS, RELATION_LABELS, RUN_STATES,
-  localGraphQuery, neighborsOf, pickInitialNode, sampleGraphRun,
+  functionGraph, localGraphQuery, neighborsOf, pickInitialNode, sampleGraphRun,
   type GraphData, type GraphifyMode, type GraphifyRun, type GraphifyRunSummary, type GraphQueryResult,
 } from './model'
 import '../development.css'
@@ -191,12 +191,17 @@ interface WorkspaceProps {
   visit: (page: 'sdd' | 'review' | 'dt', taskId: string) => void
 }
 
-function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspaceProps) {
-  const initialId = useMemo(() => pickInitialNode(graph), [graph])
+function GraphWorkspace({ run, graph: files, demo, service, copy, visit }: WorkspaceProps) {
+  const functions = useMemo(() => functionGraph(files), [files])
+  type View = 'functions' | 'flow' | 'wall' | 'map' | 'report'
+  const [viewMode, setViewMode] = useState<View>(functions.edges.length ? 'functions' : 'flow')
+  const isFunction = viewMode === 'functions'
+  const isFlow = isFunction || viewMode === 'flow'
+  const graph = isFunction ? functions : files
+  const initialId = pickInitialNode(graph)
   const queryVersion = useRef(0)
   const heading = useRef<HTMLHeadingElement>(null)
   const [allBridges, setAllBridges] = useState(false)
-  const [viewMode, setViewMode] = useState<'flow' | 'wall' | 'map' | 'report'>('flow')
   const [selectedId, setSelectedId] = useState(initialId)
   const [trail, setTrail] = useState<string[]>(() => (initialId ? [initialId] : []))
   const [communityFilter, setCommunityFilter] = useState('')
@@ -204,7 +209,8 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
   const [searchTerm, setSearchTerm] = useState('')
   const [pathOpen, setPathOpen] = useState(false)
   const [pathSource, setPathSource] = useState(initialId)
-  const [pathTarget, setPathTarget] = useState(() => graph.god_nodes.find(g => g.id !== initialId)?.id ?? graph.nodes.at(-1)?.id ?? '')
+  const [pathTarget, setPathTarget] = useState(() => graph.edges.find(e => e.source === initialId)?.target
+    ?? graph.god_nodes.find(g => g.id !== initialId)?.id ?? graph.nodes.at(-1)?.id ?? '')
   const [queryResult, setQueryResult] = useState<GraphQueryResult | null>(null)
   const [queryBusy, setQueryBusy] = useState(false)
   const [queryErr, setQueryErr] = useState('')
@@ -234,12 +240,13 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
   const searchHits = useMemo(() => {
     const q = searchTerm.trim().toLowerCase()
     if (!q) return []
-    return graph.nodes.filter(n =>
+    const pool = viewMode === 'wall' ? [...functions.nodes, ...files.nodes] : graph.nodes
+    return pool.filter(n =>
       n.label.toLowerCase().includes(q) ||
       n.source_file.toLowerCase().includes(q) ||
       n.symbols.some(s => s.toLowerCase().includes(q)),
     ).slice(0, 8)
-  }, [graph.nodes, searchTerm])
+  }, [graph.nodes, searchTerm, files, functions, viewMode])
 
   function selectNode(id: string) {
     setSelectedId(id)
@@ -257,25 +264,48 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
     setQueryErr('')
   }
 
-  function locate(id: string) {
-    if (queryResult?.kind === 'bfs') resetQuery()
+  function changeView(view: View, id?: string) {
+    const next = view === 'functions' ? functions : files
+    const sameFile = focus?.source_file && next.nodes.find(n => n.source_file === focus.source_file)
+    const target = id ?? (next === graph ? selectedId : sameFile ? sameFile.id : pickInitialNode(next))
+    resetQuery()
+    setPathOpen(false)
+    if (view === 'wall') setExtractedOnly(false)
     setSearchTerm('')
     setCommunityFilter('')
-    if (viewMode === 'wall') setViewMode('flow')
+    setSelectedId(target)
+    setTrail(target ? [target] : [])
+    setPathSource(target)
+    setPathTarget(next.edges.find(e => e.source === target && e.target !== target)?.target
+      ?? next.nodes.find(n => n.id !== target)?.id ?? '')
+    setViewMode(view)
+  }
+
+  function focusFunction(id: string) {
+    heading.current?.scrollIntoView({ block: 'nearest' })
+    changeView('functions', id)
+  }
+
+  function locate(id: string, fn: boolean) {
+    if (viewMode === 'wall') return changeView(fn ? 'functions' : 'flow', id)
+    resetQuery()
+    if (!pathOpen) setPathSource(id)
+    setSearchTerm('')
+    setCommunityFilter('')
     selectNode(id)
   }
 
   async function runQuery(kind: 'bfs' | 'path' | 'explain', opts: { query?: string; source?: string; target?: string; depth?: number }) {
     resetQuery()
     const version = queryVersion.current
-    if (demo || extractedOnly) {
+    if (isFunction || demo || extractedOnly) {
       const scope = extractedOnly ? { ...graph, edges: graph.edges.filter(e => e.confidence === 'EXTRACTED') } : graph
       setQueryResult(localGraphQuery(scope, kind, opts))
       return
     }
     setQueryBusy(true)
     try {
-      const result = await service.query(run.id, { kind, ...opts })
+      const result = await service.query(run.id, { kind, level: 'file', ...opts })
       if (queryVersion.current === version) setQueryResult(result)
     } catch (err) {
       if (queryVersion.current === version) setQueryErr((err as Error).message)
@@ -286,7 +316,7 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
 
   function traceBridge(src: string, dst: string) {
     heading.current?.scrollIntoView({ block: 'nearest' })
-    if (viewMode !== 'map') setViewMode('flow')
+    if (!isFunction && viewMode !== 'map') setViewMode('flow')
     setCommunityFilter('')
     setPathOpen(true)
     setPathSource(src)
@@ -297,28 +327,25 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
 
   function focusInFlow(id: string) {
     heading.current?.scrollIntoView({ block: 'nearest' })
-    setViewMode('flow')
-    setCommunityFilter('')
-    selectNode(id)
+    changeView('flow', id)
   }
 
   function openCommunityMap(cid: string) {
     heading.current?.scrollIntoView({ block: 'nearest' })
-    setViewMode('map')
+    changeView('map', files.nodes.find(n => n.community === cid)?.id)
     setCommunityFilter(cid)
-    const first = graph.nodes.find(n => n.community === cid)
-    if (first) selectNode(first.id)
   }
 
-  const st = graph.stats
+  const st = files.stats
 
   return <>
     <header className="gf-hero">
       <h1 ref={heading}>{graph.repo}</h1>
       <details className="gf-meta">
         <summary title="查看图谱来源">
-          <span>{st.nodes} 个{graph.aggregated ? '模块' : '节点'}</span>
-          <span>{st.edges} 条关系</span>
+          <span>{functions.nodes.length} 个函数</span>
+          <span>{functions.edges.length} 条调用</span>
+          <span>{st.files} 个文件</span>
           <span>{st.communities} 个分组</span>
           <ChevronDown size={13}/>
         </summary>
@@ -328,30 +355,33 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
           {run.task_id && <code>{run.task_id}</code>}
           <p>{graph.source_note}</p>
           {st.raw_nodes && st.raw_nodes > st.nodes ? st.raw_nodes + ' 个原始节点 · ' : ''}
-          {st.confidence.EXTRACTED} 条关系经源码确证
+          {functions.edges.length} 条函数调用 · {st.confidence.EXTRACTED} 条文件关系经源码确证
         </div>
       </details>
     </header>
 
     <div className="dev-bar">
       <div className="dev-tabs" role="group" aria-label="图谱视图">
-        <button type="button" aria-pressed={viewMode === 'flow'} onClick={() => setViewMode('flow')}>
-          <Workflow size={15}/>调用关系
+        <button type="button" aria-pressed={isFunction} onClick={() => changeView('functions')}>
+          <Workflow size={15}/>函数调用
         </button>
-        <button type="button" aria-pressed={viewMode === 'wall'} onClick={() => setViewMode('wall')}>
+        <button type="button" aria-pressed={viewMode === 'flow'} onClick={() => changeView('flow')}>
+          <FileCode2 size={15}/>文件依赖
+        </button>
+        <button type="button" aria-pressed={viewMode === 'wall'} onClick={() => changeView('wall')}>
           <LayoutGrid size={15}/>模块分组
         </button>
-        <button type="button" aria-pressed={viewMode === 'map'} onClick={() => setViewMode('map')}>
+        <button type="button" aria-pressed={viewMode === 'map'} onClick={() => changeView('map')}>
           <Network size={15}/>全局图谱
         </button>
-        <button type="button" aria-pressed={viewMode === 'report'} onClick={() => setViewMode('report')}>
+        <button type="button" aria-pressed={viewMode === 'report'} onClick={() => changeView('report')}>
           结构报告<ArrowUpRight size={13}/>
         </button>
       </div>
       {viewMode !== 'report' && <div className="gf-controls">
         <form className="gf-search" onSubmit={e => {
           e.preventDefault()
-          if (searchHits.length) locate(searchHits[0].id)
+          if (searchHits.length) locate(searchHits[0].id, searchHits[0].file_type === 'function')
           else if (searchTerm.trim()) void runQuery('bfs', { query: searchTerm.trim(), depth: 2 })
         }}>
           <Search size={15}/>
@@ -365,33 +395,33 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
         {viewMode !== 'wall' && <button type="button" className="gf-pill gf-filter"
           aria-label="仅源码确证" title="仅显示源码确证的关系" aria-pressed={extractedOnly}
           onClick={() => { resetQuery(); setExtractedOnly(!extractedOnly) }}><ShieldCheck size={15}/>{extractedOnly && '仅确证'}</button>}
-        <button type="button" className="gf-pill" aria-expanded={pathOpen}
+        {viewMode !== 'wall' && graph.nodes.length > 0 && <button type="button" className="gf-pill" aria-expanded={pathOpen}
           onClick={() => setPathOpen(!pathOpen)}>
           <Route size={14}/>路径追踪
-        </button>
+        </button>}
       </div>}
     </div>
 
     {viewMode !== 'report' ? <section className="gf-map-section">
       {searchHits.length > 0 && <div className="gf-hit-bar" role="group" aria-label="匹配节点">
-        <span>匹配模块</span>
-        {searchHits.map(hit => <button key={hit.id} type="button"
+        <span>匹配结果</span>
+        {searchHits.map(hit => <button key={hit.file_type + hit.id} type="button"
           className={hit.id === focus?.id ? 'active' : undefined}
-          title={hit.source_file} onClick={() => locate(hit.id)}>
-          {hit.label}
+          title={hit.source_file} onClick={() => locate(hit.id, hit.file_type === 'function')}>
+          {hit.label}{hit.file_type === 'function' && ' · ' + hit.source_file.split('/').pop()}
         </button>)}
       </div>}
 
       {pathOpen && <div className="gf-path-bar">
         <label>起点
           <select aria-label="路径起点" value={pathSource} onChange={e => { resetQuery(); setPathSource(e.target.value) }}>
-            {graph.nodes.map(n => <option key={n.id} value={n.id}>{n.label} · {n.source_file || n.id}</option>)}
+            {graph.nodes.map(n => <option key={n.id} value={n.id}>{n.label} · {n.source_file || n.id}{n.source_location && ' · ' + n.source_location}</option>)}
           </select>
         </label>
         <ArrowRight size={14}/>
         <label>终点
           <select aria-label="路径终点" value={pathTarget} onChange={e => { resetQuery(); setPathTarget(e.target.value) }}>
-            {graph.nodes.map(n => <option key={n.id} value={n.id}>{n.label} · {n.source_file || n.id}</option>)}
+            {graph.nodes.map(n => <option key={n.id} value={n.id}>{n.label} · {n.source_file || n.id}{n.source_location && ' · ' + n.source_location}</option>)}
           </select>
         </label>
         <button type="button" className="gf-cta-sm" disabled={queryBusy || !pathSource || !pathTarget}
@@ -401,14 +431,20 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
       </div>}
 
       {queryErr && <p className="gf-error" role="alert"><CircleAlert size={14}/>{queryErr}</p>}
-      {queryResult && !(viewMode === 'flow' && queryResult.kind === 'path' && queryResult.found && queryResult.node_ids.length > 1) && <div className="gf-query-banner" role="status">
+      {queryResult && !(isFlow && queryResult.kind === 'path' && queryResult.found && queryResult.node_ids.length > 1) && <div className="gf-query-banner" role="status">
         <span>{queryResult.summary}</span>
         <button type="button" onClick={resetQuery}><X size={13}/>清除</button>
       </div>}
 
-      {!graph.nodes.length && <p className="gf-empty-note">没有可展示的模块，请检查分析目录和图谱来源。</p>}
-      {viewMode === 'flow' && focus && <FocusFlowCanvas
-        key={focus.id}
+      {isFunction && !functions.edges.length && <p className="gf-empty-note">
+        未收录函数调用边。请重新运行内置静态分析或加载包含函数调用的 Graphify 图谱。
+      </p>}
+      {!isFunction && !graph.nodes.length && <p className="gf-empty-note">没有可展示的模块，请检查分析目录和图谱来源。</p>}
+      {viewMode === 'wall' && files.truncated > 0 && <p className="gf-hint">全局图谱仅展示 {files.nodes.length} 个节点，函数调用保留全部已解析的关系。</p>}
+      {isFlow && focus && <FocusFlowCanvas
+        key={viewMode + focus.id}
+        fileFunctions={isFunction ? [] : functions.nodes.filter(n => n.source_file === focus.source_file)}
+        onFocusFunction={focusFunction}
         graph={graph} focus={focus} upstream={upstream} downstream={downstream}
         extractedOnly={extractedOnly} trail={trail} pathResult={queryResult}
         onSelect={id => {
@@ -424,7 +460,7 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
       />}
 
       {viewMode === 'wall' && <CommunityOverview
-        graph={graph} selectedId={focus?.id ?? ''}
+        graph={files} functions={functions} onFocusFunction={focusFunction}
         onFocusNode={focusInFlow} onOpenCommunityMap={openCommunityMap}
       />}
 
@@ -464,8 +500,8 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
             {focus.note && <p className="gf-insp-note">{focus.note}</p>}
 
             <button type="button" className="gf-cta-sm" style={{ marginTop: 12, alignSelf: 'flex-start' }}
-              onClick={() => setViewMode('flow')}>
-              <Workflow size={13}/>查看调用关系
+              onClick={() => changeView('flow')}>
+              <Workflow size={13}/>查看文件依赖
             </button>
 
             {focus.symbols.length > 0 && <div className="gf-insp-sec">
@@ -476,8 +512,8 @@ function GraphWorkspace({ run, graph, demo, service, copy, visit }: WorkspacePro
             </div>}
 
             <div className="gf-insp-sec">
-              <h3>上游调用方 <small>{upstream.length}</small></h3>
-              {!upstream.length ? <p className="gf-empty-note">无直接上游调用方</p> : <div className="gf-rel-list">
+              <h3>上游引用 <small>{upstream.length}</small></h3>
+              {!upstream.length ? <p className="gf-empty-note">无直接上游引用</p> : <div className="gf-rel-list">
                 {upstream.slice(0, 8).map(e => {
                   const peer = nodeMap.get(e.source)
                   if (!peer) return null
