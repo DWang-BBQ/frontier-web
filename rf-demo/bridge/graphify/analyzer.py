@@ -7,6 +7,8 @@ import re
 from collections import Counter, defaultdict, deque
 from pathlib import Path
 
+from . import functions
+
 FILES = ("graph.json", "GRAPH_REPORT.md", "graph.html")
 CONFIDENCES = ("EXTRACTED", "INFERRED", "AMBIGUOUS")
 SKIP_DIRS = {
@@ -22,12 +24,12 @@ CODE_EXTS = {
 }
 MAX_FILE_BYTES = 256 * 1024
 MAX_CANVAS_NODES = 120
-LAYOUT_VERSION = 2
+LAYOUT_VERSION = 3
 
 _C_INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 _C_FUNC_RE = re.compile(
-    r'^(?:static\s+|inline\s+|extern\s+|const\s+|unsigned\s+|signed\s+|struct\s+\w+\s+|enum\s+\w+\s+)*'
-    r'[A-Za-z_]\w*(?:\s*\*+)?\s+([A-Za-z_]\w{2,})\s*\([^;{}]*\)\s*\{',
+    r'(?:^|(?<=[};]))[ \t]*(?:static\s+|inline\s+|extern\s+|const\s+|unsigned\s+|signed\s+|struct\s+\w+\s+|enum\s+\w+\s+)*'
+    r'[A-Za-z_]\w*(?:\s*\*+\s*|\s+)([A-Za-z_]\w*)\s*\([^;{}]*\)\s*\{',
     re.MULTILINE,
 )
 _C_CALL_RE = re.compile(r'\b([A-Za-z_]\w{2,})\s*\(')
@@ -85,12 +87,8 @@ def _safe_rel(path: Path, root: Path):
     return path.resolve().relative_to(root.resolve()).as_posix()
 
 
-def _parse_python(text):
+def _parse_python(tree):
     imports, symbols, calls = [], [], []
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return imports, symbols, calls
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -110,18 +108,6 @@ def _parse_python(text):
                 calls.append(node.func.id)
             elif isinstance(node.func, ast.Attribute):
                 calls.append(node.func.attr)
-    return imports, symbols[:16], calls
-
-
-def _parse_c(text):
-    imports = _C_INCLUDE_RE.findall(text)
-    symbols = []
-    for match in _C_FUNC_RE.finditer(text):
-        name = match.group(1)
-        if name not in _C_KEYWORDS:
-            line = text.count("\n", 0, match.start()) + 1
-            symbols.append((name, line))
-    calls = [name for name in _C_CALL_RE.findall(text) if name not in _C_KEYWORDS]
     return imports, symbols[:16], calls
 
 
@@ -233,15 +219,28 @@ def build_static_graph(scan_root: Path, repo_root: Path, max_files=400):
             text = full.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        definitions = []
         if lang == "python":
-            imports, symbols, calls = _parse_python(text)
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
+                tree = ast.Module(body=[], type_ignores=[])
+            imports, symbols, calls = _parse_python(tree)
+            definitions = list(functions.python_definitions(tree))
         elif lang in ("c", "cpp"):
-            imports, symbols, calls = _parse_c(text)
+            definitions = list(functions.braced_definitions(text, _C_FUNC_RE))
+            imports = _C_INCLUDE_RE.findall(text)
+            symbols = [(name, line) for name, line, _, _ in definitions]
+            calls = []
         elif lang in ("typescript", "javascript"):
             imports, symbols, calls = _parse_ts(text)
+            definitions = list(functions.braced_definitions(text))
         else:
             imports, symbols, calls = [], [], []
-        parsed[rel] = {"lang": lang, "imports": imports, "symbols": symbols, "calls": calls, "text": text if lang == "doc" else ""}
+        parsed[rel] = {
+            "functions": definitions, "lang": lang, "imports": imports, "symbols": symbols,
+            "calls": calls, "text": text if lang == "doc" else "",
+        }
         for sym, line in symbols:
             symbol_owner[sym].append((rel, line))
 
@@ -264,6 +263,7 @@ def build_static_graph(scan_root: Path, repo_root: Path, max_files=400):
             "note": _summarize_file(rel, lang, info["symbols"], len(info["imports"])),
         })
 
+    calls = functions.static_calls(parsed, _LANG_FAMILY)
     edge_map = {}
 
     def add_edge(src, dst, relation, confidence, weight=1):
@@ -280,6 +280,12 @@ def build_static_graph(scan_root: Path, repo_root: Path, max_files=400):
             prev["weight"] += weight
             if confidence == "EXTRACTED":
                 prev["confidence"] = "EXTRACTED"
+
+    owners_by_id = {n["id"]: n["source_file"] for n in calls["nodes"]}
+    for edge in calls["links"]:
+        src, dst = owners_by_id[edge["source"]], owners_by_id[edge["target"]]
+        if parsed[src]["lang"] in ("c", "cpp"):
+            add_edge(src, dst, "calls", edge["confidence"], edge["weight"])
 
     # 1. Explicit imports / includes
     for rel, info in parsed.items():
@@ -321,6 +327,7 @@ def build_static_graph(scan_root: Path, repo_root: Path, max_files=400):
         "graph": {"generator": "frontier-static-ast", "root": _safe_rel(scan_root, repo_root) or "."},
         "nodes": nodes,
         "links": list(edge_map.values()),
+        "call_graph": calls,
     }
 
 
@@ -457,7 +464,7 @@ def _layout_nodes(nodes, edges, comm_order):
         n["y"] = round(pos[n["id"]][1], 1)
 
 
-def _aggregate_symbol_graph(raw_nodes, raw_links):
+def _aggregate_symbol_graph(raw_nodes, raw_links, has_functions=False):
     """Collapse fine-grained AST symbol graphs (e.g. graphifyy 1000+ nodes) into file-level architecture."""
     files_seen = defaultdict(list)
     node_to_file = {}
@@ -470,8 +477,8 @@ def _aggregate_symbol_graph(raw_nodes, raw_links):
             files_seen[sf].append(item)
             node_to_file[nid] = sf
 
-    # Only aggregate when this is clearly a multi-symbol-per-file AST graph
-    if len(raw_nodes) <= 40 or not files_seen or len(raw_nodes) <= len(files_seen) * 1.4:
+    # Explicit symbol graphs also need a file view for small projects.
+    if not files_seen or (not has_functions and (len(raw_nodes) <= 40 or len(raw_nodes) <= len(files_seen) * 1.4)):
         return None
 
     # Count symbol-level degrees so each file keeps its most important symbols first
@@ -513,7 +520,14 @@ def _aggregate_symbol_graph(raw_nodes, raw_links):
         head = "、".join(symbols[:4])
         extra = f" 等 {len(symbols)} 个符号" if len(symbols) > 4 else ""
         note = f"聚合自 {len(items)} 个 AST 节点；核心符号：{head}{extra}。" if symbols else f"聚合自 {len(items)} 个 AST 节点。"
+        clusters = Counter(str(i.get("community") if i.get("community") is not None else i["cluster"])
+                           for i in items if i.get("community") is not None or i.get("cluster") is not None)
+        cluster = clusters.most_common(1)[0][0] if clusters else None
+        names = Counter(str(i["community_name"]) for i in items if i.get("community_name")
+                        and str(i.get("community", i.get("cluster"))) == cluster)
         agg_nodes.append({
+            "community": cluster,
+            "community_name": names.most_common(1)[0][0] if names else "",
             "id": sf,
             "label": fname,
             "file_type": file_type,
@@ -567,9 +581,18 @@ def normalize_graph(raw, repo_name="", engine="static-ast", source_note="", repo
     if not isinstance(raw_nodes, list) or not isinstance(raw_links, list):
         raise ValueError("graph.json 缺少 nodes 或 links 数组。")
 
+    # The file projection discards same-file edges and merges unrelated callers.
+    # Capture the symbol graph before that projection and before the canvas limit.
+    explicit = raw.get("call_graph")
+    if isinstance(explicit, dict) and isinstance(explicit.get("nodes"), list) and isinstance(explicit.get("links"), list):
+        calls = functions.call_graph(explicit["nodes"], explicit["links"], _norm_conf)
+    else:
+        calls = functions.call_graph(raw_nodes, raw_links, _norm_conf)
     raw_node_count = len(raw_nodes)
     raw_edge_count = len(raw_links)
-    aggregated = _aggregate_symbol_graph(raw_nodes, raw_links)
+    aggregated = _aggregate_symbol_graph(raw_nodes, raw_links, has_functions=bool(
+        not explicit and calls["nodes"] and all(n["source_file"] for n in calls["nodes"])
+    ))
     is_aggregated = aggregated is not None
     if aggregated is not None:
         raw_nodes, raw_links = aggregated
@@ -657,10 +680,42 @@ def normalize_graph(raw, repo_name="", engine="static-ast", source_note="", repo
         n["degree"] = n["in_degree"] + n["out_degree"]
 
     comm_labels = _assign_communities(nodes, edges)
+    by_file = {n["source_file"]: n for n in nodes if n["source_file"]}
+    function_files = {}
+    for fn in calls["nodes"]:
+        owner = by_file.get(fn["source_file"])
+        if not is_aggregated:
+            owner = node_map.get(fn["id"], owner)
+        fn["community"] = owner["community"] if owner else "misc"
+        if owner:
+            function_files[fn["id"]] = owner["id"]
+    calls["community_labels"] = comm_labels
+
+    # Rank files by call participation, independent of imports and raw fan-in.
+    incoming, outgoing, internal = Counter(), Counter(), Counter()
+    pairs = ((function_files.get(e["source"]), function_files.get(e["target"])) for e in calls["edges"])
+    if not calls["edges"]:
+        pairs = ((e["source"], e["target"]) for e in edges if e["relation"] == "calls")
+    for src, dst in pairs:
+        if src in node_map and dst in node_map:
+            incoming[dst] += 1
+            outgoing[src] += 1
+            if node_map[src]["community"] == node_map[dst]["community"]:
+                internal[src] += 1
+    for n in nodes:
+        nid = n["id"]
+        n["call_score"] = (2 * min(internal[nid], 5) + min(outgoing[nid], 5)
+                           + int(bool(incoming[nid])) + 3 * int(bool(outgoing[nid] and incoming[nid])))
+        n["shared"] = not outgoing[nid] and (incoming[nid] >= 4 or
+                       (not incoming[nid] and Path(n["source_file"]).suffix.lower() in (".h", ".hpp")))
+
+    def priority(n):
+        return (n["shared"], -n["call_score"], -n["degree"], n["label"])
+
     total_nodes = len(nodes)
     truncated = 0
     if len(nodes) > MAX_CANVAS_NODES:
-        nodes.sort(key=lambda n: (-n["degree"], n["label"]))
+        nodes.sort(key=priority)
         truncated = len(nodes) - MAX_CANVAS_NODES
         nodes = nodes[:MAX_CANVAS_NODES]
         keep = {n["id"] for n in nodes}
@@ -675,7 +730,7 @@ def normalize_graph(raw, repo_name="", engine="static-ast", source_note="", repo
 
     communities = []
     for cid in comm_order:
-        members = sorted(comm_nodes[cid], key=lambda n: (-n["degree"], n["label"]))
+        members = sorted(comm_nodes[cid], key=priority)
         mids = {m["id"] for m in members}
         internal = sum(1 for e in edges if e["source"] in mids and e["target"] in mids)
         external = sum(1 for e in edges if (e["source"] in mids) ^ (e["target"] in mids))
@@ -706,7 +761,7 @@ def normalize_graph(raw, repo_name="", engine="static-ast", source_note="", repo
             "in_degree": n["in_degree"],
             "out_degree": n["out_degree"],
         }
-        for n in sorted(nodes, key=lambda item: (-item["degree"], -item["in_degree"], item["label"]))[:8]
+        for n in sorted(nodes, key=priority)[:8]
     ]
 
     bridges = []
@@ -745,6 +800,7 @@ def normalize_graph(raw, repo_name="", engine="static-ast", source_note="", repo
         ),
         "truncated": truncated,
         "aggregated": is_aggregated,
+        "call_graph": calls,
         "stats": {
             "nodes": len(nodes),
             "total_nodes": total_nodes,
@@ -777,11 +833,11 @@ def render_report_md(graph):
         f"- 规模：{st['nodes']} 个节点 · {st['edges']} 条关系 · {st['communities']} 个社区 · {st['files']} 个源文件",
         f"- 关系置信度：源码确证 (EXTRACTED) {st['confidence']['EXTRACTED']} · 语义推断 (INFERRED) {st['confidence']['INFERRED']} · 待确认 (AMBIGUOUS) {st['confidence']['AMBIGUOUS']}",
         "",
-        "## 1. 核心枢纽节点（God Nodes）",
+        "## 1. 核心模块（优先考虑组内调用和上下游衔接）",
         "",
     ]
     if graph["god_nodes"]:
-        lines += ["| 节点 | 文件路径 | 入度（被调用） | 出度（依赖） | 总度数 |", "| --- | --- | --- | --- | --- |"]
+        lines += ["| 节点 | 文件路径 | 入度（被引用） | 出度（依赖） | 总度数 |", "| --- | --- | --- | --- | --- |"]
         for g in graph["god_nodes"]:
             lines.append(f"| `{g['label']}` | `{g['source_file'] or '—'}` | {g['in_degree']} | {g['out_degree']} | {g['degree']} |")
         lines.append("")
@@ -886,8 +942,16 @@ G.nodes.forEach(n => {{
 """
 
 
-def query_graph(graph, kind, query="", source="", target="", depth=2):
+def query_graph(graph, kind, query="", source="", target="", depth=2, level="auto"):
     """Run deterministic BFS, shortest-path, or node-explain queries on normalized graph data."""
+    calls = graph.get("call_graph", {"nodes": [], "edges": []})
+    function_mode = level == "function"
+    if level == "auto" and kind == "path":
+        file_ids = {n["id"] for n in graph["nodes"] if n["id"] == n["source_file"]}
+        names = {n["label"] for n in calls["nodes"]} | {n["id"] for n in calls["nodes"]}
+        function_mode = any(ref not in file_ids and ref.removesuffix("()") in names for ref in (source, target))
+    if function_mode:
+        graph = calls
     nodes = {n["id"]: n for n in graph["nodes"]}
     edges = graph["edges"]
     out_adj = defaultdict(list)
@@ -905,6 +969,11 @@ def query_graph(graph, kind, query="", source="", target="", depth=2):
             return None
         if key in nodes:
             return key
+        if function_mode:
+            matches = [nid for nid, n in nodes.items() if n["label"] == key.removesuffix("()")]
+            if len(matches) > 1:
+                raise ValueError("存在同名函数，请使用函数节点 ID。")
+            return matches[0] if matches else None
         low = key.lower().rstrip("()")
         for nid, n in nodes.items():
             if n["label"].lower().rstrip("()") == low or n["source_file"].lower() == low:
@@ -945,16 +1014,16 @@ def query_graph(graph, kind, query="", source="", target="", depth=2):
 
         p_nodes, p_edges = bfs_path(True)
         directed = True
-        if not p_nodes:
+        if not p_nodes and not function_mode:
             p_nodes, p_edges = bfs_path(False)
             directed = False
         if not p_nodes:
             return {
                 "kind": "path", "found": False, "directed": False, "node_ids": [src, dst], "edges": [],
-                "summary": f"{nodes[src]['label']} 与 {nodes[dst]['label']} 之间暂无连通路径。",
+                "summary": f"{nodes[src]['label']} 与 {nodes[dst]['label']} 之间未找到有向调用链。" if function_mode else "暂无连通路径。",
             }
         chain = " → ".join(nodes[nid]["label"] for nid in p_nodes)
-        note = "有向依赖链" if directed else "无向连通路径（含反向调用关联）"
+        note = "函数调用链" if function_mode else ("有向依赖链" if directed else "无向连通路径")
         return {
             "kind": "path", "found": True, "directed": directed, "node_ids": p_nodes, "edges": p_edges,
             "summary": f"共 {len(p_edges)} 跳（{note}）：{chain}",
@@ -974,7 +1043,7 @@ def query_graph(graph, kind, query="", source="", target="", depth=2):
             "edges": rel_edges,
             "summary": (
                 f"{node['label']}（{node['source_file'] or node['id']}）："
-                f"入度 {len(ups)}（上游调用方）、出度 {len(downs)}（下游依赖）。{node['note']}"
+                f"入度 {len(ups)}（上游引用）、出度 {len(downs)}（下游依赖）。{node.get('note', '')}"
             ),
         }
 
@@ -986,7 +1055,7 @@ def query_graph(graph, kind, query="", source="", target="", depth=2):
         nid for nid, n in nodes.items()
         if term in n["label"].lower()
         or term in n["source_file"].lower()
-        or term in n["note"].lower()
+        or term in n.get("note", "").lower()
         or any(term in sym.lower() for sym in n.get("symbols", []))
     ]
     if not seeds:

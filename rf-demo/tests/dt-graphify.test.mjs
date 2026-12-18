@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import config from '../vite.config.ts'
-import { localGraphQuery, neighborsOf, sampleGraphData, sampleGraphRun } from '../src/graphify/model.ts'
+import { functionGraph, moduleChains, localGraphQuery, neighborsOf, sampleGraphData, sampleGraphRun } from '../src/graphify/model.ts'
 import { buildSimulatedReport, evaluateGate, renderDtMarkdown, reproCommand, sampleBlockedDt, samplePassedDt } from '../src/dt/model.ts'
 
 test('Vite proxies /api/graphify in both server and preview with loopback-only bypass', () => {
@@ -108,4 +108,37 @@ test('Simulated DT report keeps verdict, scope, logs and rules consistent across
       }
     }
   }
+})
+
+test('function view traces exact directed steps, including same-file calls', () => {
+  const graph = functionGraph(sampleGraphData)
+  const path = (source, target) => localGraphQuery(graph, 'path', {source, target})
+  assert.deepEqual(path('dpd_stage_coeff', 'reg_write').node_ids, ['dpd_stage_coeff', 'dpd_commit_lut_bank', 'reg_write'])
+  assert.equal(path('reg_write', 'dpd_stage_coeff').found, false)
+  assert.equal(path('fsm_transition', 'fsm_fallback_bypass').found, false)
+  const chains = moduleChains(graph)
+  assert.ok(chains.get('c1').some(n => n.id === 'dpd_stage_coeff'))
+  for (const [id, chain] of chains) {
+    assert.equal(new Set(chain.map(n => n.id)).size, chain.length)
+    assert.ok(chain.every(n => n.community === id))
+    for (let i = 1; i < chain.length; i++) {
+      assert.ok(graph.edges.some(e => e.source === chain[i-1].id && e.target === chain[i].id))
+    }
+  }
+})
+
+test('shared sinks and file imports do not displace control functions', () => {
+  const call_graph = {
+    nodes: ['main', 'step', 'apply', 'log', 'aux1', 'aux2', 'aux3', 'pub'].map(id => (
+      { id, label: id, source_file: id + '.c', community: 'a' }
+    )),
+    edges: [['main', 'step'], ['step', 'apply'], ['step', 'log'], ['aux1','log'], ['aux2','log'], ['aux3','log']]
+      .map(([source,target]) => ({source,target,relation:'calls',confidence:'EXTRACTED',weight:1})),
+  }
+  call_graph.edges.push({source:'apply',target:'pub',relation:'imports_from',weight:100})
+  const graph = functionGraph({...sampleGraphData, call_graph})
+  assert.equal(graph.nodes[0].id, 'step')
+  assert.equal(graph.nodes.find(n => n.id === 'log').shared, true)
+  assert.deepEqual(moduleChains(graph).get('a').map(n => n.id), ['main','step','apply'])
+  assert.equal(graph.edges.length, 6)
 })

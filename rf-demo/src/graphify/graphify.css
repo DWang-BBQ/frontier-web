@@ -383,3 +383,24 @@
   .gf-row-btn {grid-template-columns:54px minmax(0,1fr) auto}
   .gf-row-meta {display:none}
 }
+
+/* Function-level traces and module cards */
+.gf-peer-fn {display:grid;min-width:0;text-align:left;gap:3px}
+.gf-peer-fn small {margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gf-center-card h2,.gf-chain-hop strong,.gf-hit-bar button,.gf-symbols code {overflow-wrap:anywhere}
+.gf-symbols button:hover code {background:#fff0e8;color:var(--ember)}
+.gf-wall {align-items:start}
+.gf-wall-card details {border-top:1px solid var(--faint);font-size:12px;color:var(--soft)}
+.gf-wall-card summary {padding:10px 0;cursor:pointer}
+.gf-wall-card details .gf-wall-files {max-height:300px;overflow:auto}
+.gf-wall-files {grid-template-columns:minmax(0,1fr)}
+.gf-wall-files span,.gf-wall-files small,.gf-fn-chain code,.gf-fn-chain button small {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.gf-wall-files small {max-width:120px}
+.gf-fn-chain {margin:14px 0}
+.gf-fn-chain h4 {font-size:11.5px;color:var(--muted);font-weight:500;margin-bottom:6px}
+.gf-fn-chain button {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,35%);gap:8px;width:100%;padding:6px 8px;text-align:left;border-radius:7px}
+.gf-fn-chain button:hover {background:var(--wash)}
+.gf-fn-chain code {font:520 13px var(--font-mono)}
+.gf-fn-chain button small {font-size:11px;color:var(--muted);text-align:right}
+.gf-fn-arrow {display:block;font-size:11px;line-height:14px;margin-left:12px;color:var(--ember)}
+.gf-center-card.gf-function h2 {font:570 clamp(15px,1.6cqi,18px)/1.45 var(--font-mono);letter-spacing:-.035em}
