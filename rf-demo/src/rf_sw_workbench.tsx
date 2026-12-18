@@ -7,19 +7,14 @@ import {
   Square,
   Cpu,
   Copy,
-  ExternalLink,
   Upload,
   Download,
 
-  ChevronDown,
-  FileCode2,
-  Play,
   Sparkles,
   FileInput,
   FileOutput,
   ArrowUpRight
 } from 'lucide-react';
-import { Composer } from './Composer';
 import {
   ResponsiveContainer,
   LineChart,
@@ -31,12 +26,10 @@ import {
 } from 'recharts';
 
 import {
-  PROFILE_NAME, STATUS_META, ALL_STATUSES, type TaskStatus, type TaskType, type WaveformPoint,
+  PROFILE_NAME, STATUS_META, type TaskStatus, type TaskType, type WaveformPoint,
   type ChartType, type SeriesKey, type WorkflowStage,
-  type SkillItem, type WorkbenchTask, type TimelineEntry, type PaDataset, type DocItem, type ToastState
+  type SkillItem, type WorkbenchTask, type PaDataset, type DocItem, type ToastState
 } from './data';
-import type { Run } from './runs';
-import { stateLabel } from './runs';
 
 function StatusDot({ status }: { status: TaskStatus }) {
   const meta = STATUS_META[status] || STATUS_META['待分诊'];
@@ -310,316 +303,6 @@ export function WorkflowModule({
   );
 }
 
-// 右侧详情抽屉：任务调度与闭环 (46% 宽度)
-// ============================================================================
-
-interface TaskDetailDrawerProps {
-  runs: Run[];
-  onOpenRun: (id: string) => void;
-  onStart: (skill?: SkillItem) => void;
-  remote: boolean;
-  task: WorkbenchTask;
-  enabledSkills: SkillItem[];
-  paDataset: PaDataset | null;
-  onClose: () => void;
-  onStatusChange: (status: TaskStatus) => void;
-  onAppendTimeline: (entry: TimelineEntry) => void;
-  onJumpPa: (paId: string) => void;
-  onCopy: (text: string, successMsg?: string) => void;
-}
-
-export function TaskDetailDrawer({
-  runs, onOpenRun, onStart, remote,
-  task,
-  enabledSkills,
-  paDataset,
-  onClose,
-  onStatusChange,
-  onAppendTimeline,
-  onJumpPa,
-  onCopy
-}: TaskDetailDrawerProps) {
-  const [selectedEnv, setSelectedEnv] = useState<'ssh' | 'local'>(remote ? 'ssh' : 'local'); // ssh | local
-  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
-  const [activeSkillRun, setActiveSkillRun] = useState<SkillItem | null>(null);
-  const [commentText, setCommentText] = useState('');
-
-  const ideUri =
-    selectedEnv === 'ssh'
-      ? `vscode://vscode-remote/ssh-remote+${task.sshHost}${task.repoPath}`
-      : `vscode://file/D:${task.repoPath}`;
-
-  const buildSkillCommand = (skill: SkillItem) => {
-    return skill.cliTemplate
-      .replace('{{TASK_ID}}', task.id)
-      .replace('{{REPO_PATH}}', task.repoPath)
-      .replace('{{SSH_HOST}}', task.sshHost)
-      .replace('{{PA_DATA}}', paDataset ? paDataset.dataPath : '/data/rf_bench/latest.csv');
-  };
-
-  const handleAddComment = (text: string) => {
-    if (!text.trim()) return;
-    onAppendTimeline({
-      time: '刚刚',
-      author: PROFILE_NAME,
-      tag: '进展记录',
-      content: text.trim()
-    });
-    setCommentText('');
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="fixed inset-0 bg-slate-900/20" onClick={onClose} />
-      <div className="relative z-10 w-full md:max-w-[590px] bg-white h-full border-l border-[#E2E8F0] shadow-xl flex flex-col">
-        {/* 抽屉头部 */}
-        <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="font-mono text-sm font-semibold text-slate-900">{task.id}</span>
-            <select
-              value={task.status}
-              onChange={(e) => onStatusChange(e.target.value as TaskStatus)}
-              className="text-xs font-medium px-2 py-1 rounded-md border border-[#E2E8F0] bg-slate-50 text-slate-700 focus:outline-none focus:border-[#2563EB]"
-            >
-              {ALL_STATUSES.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
-            </select>
-            <span className="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-600">
-              {task.domain}
-            </span>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-            title="关闭 (ESC)"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* 抽屉主体可滚动区域 */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 leading-snug">{task.title}</h2>
-            <p className="text-xs text-slate-600 mt-2 leading-relaxed">{task.spec}</p>
-          </div>
-
-          <section className="rf-related">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="font-semibold text-sm">关联运行 · {runs.length}</h3>
-              <button className="wb-btn primary" onClick={() => onStart()}><Play size={14}/>发起任务</button>
-            </div>
-            {runs.map(run => <button key={run.id} onClick={() => onOpenRun(run.id)}>
-              <span>{run.id} · {run.title}</span><span>{stateLabel(run)} ↗</span>
-            </button>)}
-          </section>
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-[#E2E8F0] space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <select
-                  value={selectedEnv}
-                  onChange={(e) => setSelectedEnv(e.target.value as 'ssh' | 'local')}
-                  className="text-xs px-2 py-1.5 rounded-lg border border-[#E2E8F0] bg-white text-slate-700"
-                >
-                  <option value="ssh">Remote-SSH ({task.sshHost})</option>
-                  <option value="local">本地 IDE 目录</option>
-                </select>
-                <button
-                  onClick={() => onCopy(ideUri, `已复制 IDE 地址`)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  复制 IDE 地址
-                </button>
-              </div>
-
-              {/* 运行 Skill 下拉 */}
-              <div className="relative">
-                <button
-                  onClick={() => setSkillMenuOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-medium rounded-lg"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  运行 Skill
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-
-                {skillMenuOpen && (
-                  <div className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-64 bg-white border border-[#E2E8F0] rounded-xl shadow-lg py-1.5 z-30">
-                    <div className="px-3 py-1 text-[10px] font-medium text-slate-400">
-                      已启用的 Skills ({enabledSkills.length})
-                    </div>
-                    {enabledSkills.map((sk) => (
-                      <button
-                        key={sk.id}
-                        onClick={() => {
-                          setActiveSkillRun(sk);
-                          setSkillMenuOpen(false);
-                        }}
-                        className="w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center justify-between"
-                      >
-                        <div>
-                          <div className="font-mono text-xs font-medium text-slate-800">{sk.name}</div>
-                          <div className="text-[10px] text-slate-400">{sk.stageLabel}</div>
-                        </div>
-                        <span className="font-mono text-[10px] text-slate-400">{sk.version}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="font-mono text-[11px] text-slate-500 bg-white px-2.5 py-1.5 rounded border border-[#E2E8F0] truncate">
-              {ideUri}
-            </div>
-
-            {/* 选中 Skill 后的内联命令预览框 */}
-            {activeSkillRun && (
-              <div className="p-3 rounded-lg bg-white border border-blue-200 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[#2563EB] font-mono">
-                    {activeSkillRun.name} ({activeSkillRun.version})
-                  </span>
-                  <button
-                    onClick={() => setActiveSkillRun(null)}
-                    className="text-slate-400 hover:text-slate-600"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <pre className="font-mono text-[11px] bg-slate-900 text-slate-100 p-2.5 rounded-lg overflow-x-auto whitespace-pre-wrap">
-                  {buildSkillCommand(activeSkillRun)}
-                </pre>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => onCopy(buildSkillCommand(activeSkillRun), 'Agent 执行指令已复制')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-900 text-white text-xs rounded-md hover:bg-slate-800"
-                  >
-                    <Copy className="w-3 h-3" />
-                    复制 Agent 指令
-                  </button>
-                  <button
-                    onClick={() => onStart(activeSkillRun)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 text-[#2563EB] border border-blue-200 text-xs font-medium rounded-md hover:bg-blue-100"
-                  >
-                    <Play className="w-3 h-3" />
-                    启动模拟运行
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 目标指标规格 */}
-          {task.targetMetrics && task.targetMetrics.length > 0 && (
-            <div>
-              <div className="text-xs font-semibold text-slate-700 mb-2">目标指标约束</div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {task.targetMetrics.map((m) => (
-                  <div key={m.label} className="p-2.5 rounded-lg bg-slate-50 border border-[#E2E8F0]">
-                    <div className="text-[11px] text-slate-500">{m.label}</div>
-                    <div className="font-mono text-xs font-semibold text-slate-900 mt-1">{m.target}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* 只读代码 / Review 证据片段 */}
-          {task.reviewSnippet && (
-            <div className="rounded-xl border border-[#E2E8F0] overflow-hidden">
-              <div className="px-3.5 py-2 bg-slate-50 border-b border-[#E2E8F0] flex items-center justify-between text-xs">
-                <div className="flex items-center gap-1.5 font-mono text-slate-700">
-                  <FileCode2 className="w-3.5 h-3.5 text-slate-500" />
-                  {task.reviewSnippet.file} · {task.reviewSnippet.line}
-                </div>
-                <span
-                  className={`font-mono text-[10px] px-1.5 py-0.5 rounded font-semibold ${
-                    task.reviewSnippet.severity === 'PASS'
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : task.reviewSnippet.severity === 'HIGH'
-                      ? 'bg-rose-50 text-rose-700'
-                      : 'bg-amber-50 text-amber-700'
-                  }`}
-                >
-                  {task.reviewSnippet.severity} · 只读证据
-                </span>
-              </div>
-              <div className="px-3.5 py-2 text-xs text-slate-600 bg-white border-b border-slate-100">
-                {task.reviewSnippet.summary}
-              </div>
-              <pre className="p-3.5 text-[11px] font-mono bg-slate-900 text-slate-200 overflow-x-auto leading-relaxed">
-                {task.reviewSnippet.code}
-              </pre>
-            </div>
-          )}
-
-          {/* 内嵌 PA 波形微缩图 */}
-          {paDataset && (
-            <div className="rounded-xl border border-[#E2E8F0] p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-semibold text-slate-800">关联 PA 波形</div>
-                  <div className="text-[11px] text-slate-500">{paDataset.name}</div>
-                </div>
-                <button
-                  onClick={() => onJumpPa(paDataset.id)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#2563EB] bg-blue-50 rounded-lg hover:bg-blue-100 shrink-0"
-                >
-                  在 PA 分析台打开
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="h-36 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={paDataset[paDataset.importedChart ?? "spectrum"]} margin={{ top: 5, right: 10, left: -24, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                    <XAxis dataKey="x" type="number" domain={['dataMin','dataMax']} tickCount={5} tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                    <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} domain={['auto', 'auto']} />
-                    <Tooltip contentStyle={{ fontSize: 11, borderRadius: 8, borderColor: '#e2e8f0' }} />
-                    <Line isAnimationActive={false} type="monotone" dataKey="before" name="优化前" stroke="#94a3b8" strokeDasharray="4 4" dot={false} strokeWidth={1.5} />
-                    <Line isAnimationActive={false} type="monotone" dataKey="after" name="优化后" stroke="#2563EB" dot={false} strokeWidth={2} />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          )}
-
-          {/* 进展记录时间线 */}
-          <div className="space-y-3">
-            <div className="text-xs font-semibold text-slate-700">闭环进展记录</div>
-            <div className="space-y-2.5">
-              {task.timeline.map((item, idx) => (
-                <div key={idx} className="p-3 rounded-lg bg-slate-50 border border-slate-100 space-y-1">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-slate-800">{item.author}</span>
-                      <span className="px-1.5 py-0.5 rounded bg-white border border-[#E2E8F0] text-slate-500">
-                        {item.tag}
-                      </span>
-                    </div>
-                    <span className="text-slate-400">{item.time}</span>
-                  </div>
-                  <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-wrap break-words">{item.content}</p>
-                </div>
-              ))}
-            </div>
-
-            <Composer mode="scoped" value={commentText} onChange={setCommentText} onSubmit={handleAddComment}
-              placeholder="补充实测结论、MR 编号或排查记录…"
-              scope={{ label:'进展记录', submitLabel:'记录', snippets:[task.id, '实测结论', '关联 MR', '排查记录'] }}/>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ============================================================================
 // 模块 3：PA 与射频分析台
 // ============================================================================
 
@@ -1098,7 +781,7 @@ export function SkillsModule({
         <div>
           <h1 className="wb-section-title">Skills 与插件管理</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            启用后可在工单详情中选择并模拟运行。
+            启用后可在PR 或 DTS 详情中选择并模拟运行。
           </p>
         </div>
         <button
@@ -1325,6 +1008,7 @@ export function SkillContractDrawer({ skill, onClose, onToggleEnabled, onToggleR
 // ============================================================================
 
 interface NewTaskModalProps {
+  initialType?: TaskType;
   nextIds: Record<TaskType, string>;
   stages: WorkflowStage[];
   paDatasets: PaDataset[];
@@ -1332,8 +1016,8 @@ interface NewTaskModalProps {
   onCreate: (task: WorkbenchTask) => void;
 }
 
-export function NewTaskModal({ nextIds, stages, paDatasets, onClose, onCreate }: NewTaskModalProps) {
-  const [type, setType] = useState<TaskType>('REQ');
+export function NewTaskModal({ initialType, nextIds, stages, paDatasets, onClose, onCreate }: NewTaskModalProps) {
+  const [type, setType] = useState<TaskType>(initialType ?? 'REQ');
   const [title, setTitle] = useState('');
   const [domain, setDomain] = useState('射频算法');
   const [stageId, setStageId] = useState(stages[0].id);
@@ -1370,10 +1054,10 @@ export function NewTaskModal({ nextIds, stages, paDatasets, onClose, onCreate }:
       <div className="fixed inset-0 bg-slate-900/25" onClick={onClose} />
       <form
         onSubmit={handleSubmit}
-        className="relative z-10 w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-white rounded-xl border border-[#E2E8F0] shadow-xl p-5 space-y-4"
+        className="work-create relative z-10 w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-white rounded-xl border border-[#E2E8F0] shadow-xl p-5 space-y-4"
       >
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-900">新建需求 / 问题</h3>
+          <h3 className="text-sm font-semibold text-slate-900">{initialType==='REQ'?'新建本地 PR':initialType==='ISS'?'新建本地 DTS':'新建本地 PR / DTS'}</h3>
           <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700">
             <X className="w-4 h-4" />
           </button>
@@ -1383,12 +1067,13 @@ export function NewTaskModal({ nextIds, stages, paDatasets, onClose, onCreate }:
           <div>
             <label className="block text-xs text-slate-600 mb-1">类型</label>
             <select
+              disabled={!!initialType}
               value={type}
               onChange={(e) => setType(e.target.value as TaskType)}
               className="w-full px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-lg bg-white"
             >
-              <option value="REQ">需求 (REQ)</option>
-              <option value="ISS">问题 (ISS)</option>
+              <option value="REQ">PR</option>
+              <option value="ISS">DTS</option>
             </select>
           </div>
           <div>

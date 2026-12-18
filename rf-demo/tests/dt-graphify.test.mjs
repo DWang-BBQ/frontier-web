@@ -60,6 +60,8 @@ test('DT Gate evaluation blocks on failed cases, missed coverage thresholds, or 
 
 test('DT Gate Markdown report and simulated launch produce deterministic gate artifacts', () => {
   const md = renderDtMarkdown(sampleBlockedDt)
+  assert.match(md, /关联 DTS：ISS-048/)
+  assert.match(renderDtMarkdown({...sampleBlockedDt, task_id:''}), /PR \/ DTS：未关联/)
   assert.match(md, /# DT 门禁报告/)
   assert.match(md, /门禁阻断/)
   assert.match(md, /DT-004/)

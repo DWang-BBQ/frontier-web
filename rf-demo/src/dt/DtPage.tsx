@@ -59,6 +59,7 @@ function StartDt({ tasks, initial, reports, onLaunch }: StartProps) {
   const [outcome, setOutcome] = useState('auto')
 
   const selectedTask = tasks.find(t => t.id === ticket)
+  const autoLabel = !selectedTask ? '自动判断' : selectedTask.type === 'ISS' ? '跟随 DTS' : '跟随 PR'
 
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -111,25 +112,25 @@ function StartDt({ tasks, initial, reports, onLaunch }: StartProps) {
         </label>
 
         <label className="rf-option">
-          <Hash size={15}/>{ticket || '关联工单'}
+          <Hash size={15}/>{ticket || '关联 PR / DTS'}
           <ChevronDown size={13}/>
-          <select aria-label="关联工单" value={ticket} onChange={e => {
+          <select aria-label="关联 PR / DTS" value={ticket} onChange={e => {
             const next = e.target.value
             setTicket(next)
             if (next === 'ISS-048') setBranch('fix/dpd-timeout')
             else if (next === 'REQ-019') setBranch('feat/pimc-ipc-conflict')
             else if (next === 'REQ-012') setBranch('feat/gan-100m-dpd')
           }}>
-            <option value="">不关联工单</option>
+            <option value="">不关联</option>
             {tasks.map(t => <option key={t.id} value={t.id}>{t.id} · {t.title}</option>)}
           </select>
         </label>
 
         <label className="rf-option">
-          <SlidersHorizontal size={15}/>{outcome === 'auto' ? '跟随工单' : outcome === 'block' ? '模拟阻断' : '模拟通过'}
+          <SlidersHorizontal size={15}/>{outcome === 'auto' ? autoLabel : outcome === 'block' ? '模拟阻断' : '模拟通过'}
           <ChevronDown size={13}/>
           <select aria-label="模拟结果" value={outcome} onChange={e => setOutcome(e.target.value)}>
-            <option value="auto">跟随工单</option>
+            <option value="auto">{autoLabel}</option>
             <option value="block">模拟阻断</option>
             <option value="pass">模拟通过</option>
           </select>

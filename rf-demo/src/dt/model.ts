@@ -1,4 +1,4 @@
-import type { WorkbenchTask } from '../data'
+import { linkedWorkLabel, type WorkbenchTask } from '../data.ts'
 
 export type DtSuite = 'full' | 'impact' | 'concurrency' | 'chip_diff'
 export type DtChipTarget = 'all' | '8211' | '6229'
@@ -164,7 +164,7 @@ export function renderDtMarkdown(report: DtGateReport): string {
     `# DT 门禁报告 · ${report.title}`,
     '',
     `- 结论：**${VERDICT_LABELS[report.verdict]}（${report.verdict}）** — ${report.summary}`,
-    `- 项目：\`${report.project}\` ｜ 分支：\`${report.branch}\` @ \`${report.commit_sha.slice(0, 8)}\` ｜ 工单：${report.task_id || '未关联'}`,
+    `- 项目：\`${report.project}\` ｜ 分支：\`${report.branch}\` @ \`${report.commit_sha.slice(0, 8)}\` ｜ ${linkedWorkLabel(report.task_id)}`,
     `- 套件：${SUITE_LABELS[report.suite]} ｜ 覆盖芯片：${report.chips.join(' / ')} ｜ 耗时：${(report.duration_ms / 1000).toFixed(1)}s`,
     `- 用例汇总：通过 ${stats.passed} / 失败 ${stats.failed} / 跳过 ${stats.skipped}（共 ${stats.total} 条）`,
     `- 增量覆盖率：行覆盖 ${stats.linePct}% ｜ 分支覆盖 ${stats.branchPct}%`,

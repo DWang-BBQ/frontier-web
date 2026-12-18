@@ -41,7 +41,7 @@ const prompts: Record<Tool,string> = {
 }
 const examples = [prompts.cp, prompts.fir, '对 ISS-048 分别做 Review 和 DT']
 const command = (tool:Tool)=>tool==='board' ? 'ut' : tool
-const menuTitles = { context:'添加上下文', tools:'选择工具', tasks:'关联工单', examples:'提问示例', mic:'模拟语音输入', voice:'语音示例' }
+const menuTitles = { context:'添加上下文', tools:'选择工具', tasks:'关联 PR / DTS', examples:'提问示例', mic:'模拟语音输入', voice:'语音示例' }
 type Panel = keyof typeof menuTitles
 const shortcuts = [
   { panel:'tools', Icon:Slash }, { panel:'tasks', Icon:Hash }, { panel:'examples', Icon:Sparkles },
@@ -257,7 +257,7 @@ export function Composer({value,onChange,onSubmit,mode,placeholder,autoFocus,sco
       {panel==='tasks' && tasks.map(t=><button type="button" key={t.id} onClick={()=>insert(t.id)}>
         <code>{t.id}</code><span>{t.title}</span>
       </button>)}
-      {panel==='tasks' && !tasks.length && <p role="status">没有可关联的工单</p>}
+      {panel==='tasks' && !tasks.length && <p role="status">没有可关联的 PR 或 DTS</p>}
       {panel==='examples' && (scope?.snippets ?? examples).map(q=><button type="button" key={q} onClick={()=>insert(q)}>{q}</button>)}
       {insertError && <p role="status">插入后将超过字数限制，请先精简内容。</p>}
       {(panel==='mic'||panel==='voice') && <VoiceSample key={panel} dictating={panel==='mic'} insert={insert}/>}

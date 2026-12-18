@@ -181,15 +181,15 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
         </label>
 
         <label className="rf-option">
-          <Hash size={15}/>{ticket || '关联工单'}
+          <Hash size={15}/>{ticket || '关联 PR / DTS'}
           <ChevronDown size={13}/>
-          <select aria-label="关联工单" value={ticket} disabled={busy || reading} onChange={e => {
+          <select aria-label="关联 PR / DTS" value={ticket} disabled={busy || reading} onChange={e => {
             const id = e.target.value
             setTicket(id)
             const picked = tasks.find(t => t.id === id)
             if (picked && !requirement.trim()) setRequirement(`${picked.title}\n${picked.spec}`)
           }}>
-            <option value="">不关联工单</option>
+            <option value="">不关联</option>
             {tasks.map(t => <option key={t.id} value={t.id}>{t.id} · {t.title}</option>)}
           </select>
         </label>

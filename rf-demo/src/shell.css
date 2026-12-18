@@ -41,8 +41,8 @@
   .wb-shell:not(.is-collapsed) {--rail:clamp(188px,14.7vw,236px)}
   .wb-shell.is-collapsed .wb-logo {padding:0}
   .wb-shell.is-collapsed .wb-side nav button {justify-content:center}
-  .wb-shell .wb-side nav button {height:clamp(28px,calc(4.55dvh - 8px),41px)}
-  .wb-shell .wb-side nav>div+div {margin-top:clamp(6px,calc(5dvh - 32px),18px)}
+  .wb-shell .wb-side nav button {height:clamp(28px,calc(4.25dvh - 8px),41px);margin-top:1px}
+  .wb-shell .wb-side nav>div+div {margin-top:clamp(6px,calc(4.25dvh - 28px),18px)}
 }
 @media(max-width:980px){
   .wb-shell .wb-logo {padding-inline:12px}

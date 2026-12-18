@@ -114,10 +114,10 @@ function StartGraphify({ service: s, tasks, initial }: { service: GraphifyServic
         </label>
 
         <label className="rf-option">
-          <Hash size={15}/>{ticket || '关联工单'}
+          <Hash size={15}/>{ticket || '关联 PR / DTS'}
           <ChevronDown size={13}/>
-          <select aria-label="关联工单" value={ticket} onChange={e => setTicket(e.target.value)}>
-            <option value="">不关联工单</option>
+          <select aria-label="关联 PR / DTS" value={ticket} onChange={e => setTicket(e.target.value)}>
+            <option value="">不关联</option>
             {tasks.map(t => <option key={t.id} value={t.id}>{t.id} · {t.title}</option>)}
           </select>
         </label>

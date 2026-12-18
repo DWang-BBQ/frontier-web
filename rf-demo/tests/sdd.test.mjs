@@ -130,6 +130,8 @@ test('Revising an upstream step closes blockers, bumps version, and marks downst
 
 test('Deterministic Markdown renderer produces clean 4-step documents in engineering review order', () => {
   const specMd = renderMarkdown(sampleRun, 'spec')
+  assert.match(specMd, /关联 PR：REQ-019/)
+  assert.match(renderMarkdown({...sampleRun,task_id:'ISS-048'}, 'spec'), /关联 DTS：ISS-048/)
   assert.match(specMd, /# 需求规格/)
   assert.ok(specMd.indexOf('原始需求') < specMd.indexOf('行为差分'), 'original requirement must precede behavior delta')
   assert.match(specMd, /AC-001/)

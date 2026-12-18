@@ -16,5 +16,5 @@ export const descriptions: Record<Flow, string> = {
   graphify: '查看代码架构，沿调用关系探索上下游模块',
   board: '选择单板与固件，模拟验证射频用例',
   logs: '筛选射频 UT 的运行事件，回看异常上下文',
-  skill: '从关联工单中选择一个已启用的 Skill',
+  skill: '从 PR 或 DTS 详情中选择已启用的 Skill',
 }

@@ -1,7 +1,7 @@
 import { Activity, useEffect, useRef, useState } from 'react'
-import { Bell, BookOpen, Boxes, Check, ChevronRight, ClipboardList, FlaskConical, FolderGit2, GitBranch, House, LayoutDashboard, Menu, MessageCircle, PanelLeft, Plus, Search, SquarePlus, SquareTerminal, Workflow, X } from 'lucide-react'
+import { Bell, BookOpen, Boxes, Check, ChevronRight, CircleDot, Milestone, FlaskConical, FolderGit2, GitBranch, House, LayoutDashboard, Menu, MessageCircle, PanelLeft, Plus, Search, SquarePlus, SquareTerminal, Workflow, X } from 'lucide-react'
 import { PROFILE_NAME, restoreTaskProfile, DOCS_LIST, INITIAL_PA_DATASETS, INITIAL_SKILLS, INITIAL_TASKS, WORKFLOW_STAGES, type PaDataset, type SkillItem, type WorkbenchTask } from './data'
-import { DocsModule, NewSkillModal, NewTaskModal, PaAnalyzerModule, SkillContractDrawer, SkillsModule, TaskDetailDrawer, WorkflowModule } from './rf_sw_workbench'
+import { DocsModule, NewSkillModal, NewTaskModal, PaAnalyzerModule, SkillContractDrawer, SkillsModule, WorkflowModule } from './rf_sw_workbench'
 import { advance, createRun, decide, seedRuns, toolGroups, tools, workflows, type Env, type Flow, type Launch, type Run } from './runs'
 import { icons } from './catalog'
 import { AnalysisPage } from './AnalysisPages'
@@ -12,6 +12,8 @@ import { TaskContext } from './taskContext'
 import { Planner } from './Entry'
 import type { Draft } from './planning'
 import { TasksModule } from './Items'
+import { TaskDetail } from './TaskDetail'
+import { mine, record, relate, restoreWork, stage as workStage, track, type Change, type Mode } from './tracking'
 import { Dashboard, Inbox, RunTable, Running, TaskCount } from './Dashboard'
 import { Environment, Picker, Setup } from './Launch'
 import { RunDetail } from './RunDetail'
@@ -27,7 +29,8 @@ import { saveFile } from './reports'
 
 const pages = {
   home: ['首页', House], chat: ['智能对话', MessageCircle], workflow: ['工作流', Workflow],
-  dashboard: ['工作台', LayoutDashboard], runs: ['运行中心', SquareTerminal], tasks: ['需求与问题', ClipboardList],
+  dashboard: ['工作台', LayoutDashboard], runs: ['运行中心', SquareTerminal],
+  'version-plan': ['Version Plan', Milestone], dts: ['DTS', CircleDot],
   sdd: [workflows.sdd, icons.sdd], fir: [workflows.fir, icons.fir], pa: [workflows.pa, icons.pa],
   cp: [workflows.cp, icons.cp], review: [workflows.review, icons.review], dt: [workflows.dt, icons.dt],
   graphify: [workflows.graphify, icons.graphify], board: [workflows.board, icons.board], logs: [workflows.logs, icons.logs],
@@ -35,14 +38,14 @@ const pages = {
 } as const
 type Page = keyof typeof pages
 const groups: (readonly [string, readonly Page[]])[] = [
-  ['工作空间', ['home','chat','workflow','dashboard','runs','tasks']], ...toolGroups, ['资源', ['guide','docs','skills']],
+  ['工作空间', ['home','chat','workflow','dashboard','runs']], ['我的工作',['version-plan','dts']], ...toolGroups, ['资源', ['guide','docs','skills']],
 ]
 const key = 'frontier.rf.prototype.v2'
 function initial() {
   let stored
   try { stored = JSON.parse(localStorage.getItem(key) || 'null') } catch { /* first run */ }
   return {
-    tasks: (stored?.tasks as WorkbenchTask[] | undefined)?.map(restoreTaskProfile) ?? INITIAL_TASKS,
+    tasks: restoreWork((stored?.tasks as WorkbenchTask[] | undefined)?.map(restoreTaskProfile) ?? INITIAL_TASKS, !!stored?.workSeeded),
     runs: (stored?.runs as Run[] | undefined)?.map(r=>advance(r, Date.now())) ?? seedRuns(Date.now()),
     skills: (stored?.skills as SkillItem[]) ?? INITIAL_SKILLS,
     env: (stored?.env as Env) ?? 'local',
@@ -51,6 +54,7 @@ function initial() {
 }
 function currentPage(): Page {
   const v = location.hash.slice(1)
+  if (v === 'tasks') return 'version-plan'
   if (v.startsWith('review/')) return 'review'
   if (v.startsWith('sdd/')) return 'sdd'
   if (v.startsWith('graphify/')) return 'graphify'
@@ -99,8 +103,9 @@ export default function App() {
   const [query, setQuery] = useState('')
   const [expanded, expand] = useState(false)
   const [collapsed, collapse] = useState(false)
-  const [filter, setFilter] = useState('全部')
-  const [view, setView] = useState<'list'|'board'>('list')
+  const [editing, editTask] = useState<Mode>()
+  const returnFocus = useRef<HTMLElement | null>(null)
+  const workType = page==='version-plan' ? 'REQ' : page==='dts' ? 'ISS' : undefined
   const [doc, setDoc] = useState(DOCS_LIST[0].id)
   const [tag, setTag] = useState('全部')
   const [category, setCategory] = useState('全部')
@@ -130,7 +135,7 @@ export default function App() {
   useEffect(() => {
     try {
       const imports = datasets.filter(d => d.importedChart)
-      localStorage.setItem(key, JSON.stringify({tasks, skills, env, runs, imports}))
+      localStorage.setItem(key, JSON.stringify({tasks, workSeeded:true, skills, env, runs, imports}))
       if (quota) queueMicrotask(()=>setQuota(false))
     } catch { if (!quota) queueMicrotask(()=>setQuota(true)) }
   }, [runs, tasks, skills, env, datasets, quota])
@@ -189,7 +194,18 @@ export default function App() {
     if (location.hash !== '#' + p) history.pushState(null, '', '#' + p)
     setPage(p); window.scrollTo(0,0)
   }
-  function openTask(id:string) { close(); setTaskId(id) }
+  function openTask(id:string, mode?:Mode) {
+    if(!taskId && document.activeElement instanceof HTMLElement) returnFocus.current=document.activeElement
+    close()
+    editTask(mode)
+    setTaskId(id)
+    if(tasks.find(t=>t.id===id)?.personal.unread) change(id,{unread:false})
+  }
+  useEffect(()=>{
+    if(taskId || !returnFocus.current) return
+    returnFocus.current.focus({preventScroll:true})
+    returnFocus.current=null
+  },[taskId])
   function openDraft(draft:Draft, id:string) { go(draft.kind,id,undefined,draft.taps) }
   function planFromChat(text:string) {
     setIntent(prev=>({id:prev.id+1, text}))
@@ -199,8 +215,9 @@ export default function App() {
   function openSkill(id:string) { close(); setSkillId(id) }
   function showPa(id:string) { setPa(id); go('pa') }
   function showDoc(id:string) { setDoc(id); setTag('全部'); go('docs') }
-  function patchTask(id:string, props:Partial<WorkbenchTask>) {
-    setTasks(prev => prev.map(t => t.id === id ? {...t, ...props, updatedAt:'刚刚'} : t))
+  const change:Change = (id, personal) => {
+    const eventTime=personal.phase!==undefined ? {changed:Date.now()} : {}
+    setTasks(prev=>prev.map(t=>t.id===id ? {...t,personal:{...t.personal,...personal,...eventTime}} : t))
   }
   function toggleSkill(id:string) { setSkills(prev => prev.map(s => s.id === id ? {...s, enabled:!s.enabled} : s)) }
   function start(input:Launch) {
@@ -230,17 +247,23 @@ export default function App() {
       targetMetrics:source?.targetMetrics ?? [], reviewSnippet:source?.reviewSnippet ?? null,
       timeline:[{time:'刚刚',author:PROFILE_NAME,tag:'问题建单',content:`已关联模拟任务 ${r.id} 和执行证据。`}],
     }
-    setTasks(prev => [item,...prev])
+    setTasks(prev => [track(item),...prev])
     setRuns(prev => prev.map(x => x.id === r.id ? {...x,issueId:id} : x))
     openTask(id)
   }
-  function summary() {
-    const lines = tasks.map(t => ['## ' + t.id + ' · ' + t.title, t.status + ' · ' + t.assignee, t.spec,
-      ...runs.filter(r => r.taskId === t.id || r.issueId === t.id).map(r => '- ' + r.id + ' ' + r.title + ' · ' + r.events.at(-1)?.message)].join('\n'))
-    saveFile('需求与问题汇总.md', '# 射频研发 · 模拟工单汇总\n\n' + lines.join('\n\n'))
+  function summary(items:typeof tasks) {
+    const label = workType==='REQ'?'Version Plan':'DTS'
+    const lines = items.map(t => ['## ' + t.id + ' · ' + t.title, workStage(t) + ' · ' + t.assignee, t.spec,
+      t.personal.due && '计划日期 ' + t.personal.due,
+      t.personal.next && '下一步 ' + t.personal.next,
+      t.personal.wait && '等待 ' + t.personal.wait,
+      ...t.timeline.map(e=>'- '+e.time+' · '+e.tag+' · '+e.content),
+      ...runs.filter(r => r.taskId === t.id || r.issueId === t.id).map(r => '- ' + r.id + ' ' + r.title + ' · ' + r.events.at(-1)?.message)].filter(Boolean).join('\n'))
+    saveFile(label+'.md', '# ' + label + ' · 本地汇总\n\n' + lines.join('\n\n'))
   }
   const found = [
     ...(['chat','workflow'] as const).map(k => ({title:pages[k][0] + ' · ' + (k==='chat'?'Chat':'Workflow'), action:()=>go(k)})),
+    ...(['version-plan','dts'] as const).map(k=>({title:pages[k][0],action:()=>go(k)})),
     ...tools.map(k => ({title:workflows[k] + (k==='graphify' ? ' · 代码架构' : ''),action:()=>go(k)})),
     ...tasks.map(t => ({title:t.id + ' · ' + t.title, action:()=>openTask(t.id)})),
     ...runs.map(r => ({title:r.id + ' · ' + r.title, action:()=>openRun(r.id)})),
@@ -257,8 +280,9 @@ export default function App() {
         <small>{section}</small>
         {items.map(p => {
           const [label,Icon] = pages[p]
+          const personal = p==='version-plan' || p==='dts' ? tasks.filter(t=>mine(t) && t.type===(p==='dts'?'ISS':'REQ')) : []
           return <button key={p} title={label} aria-label={label} aria-current={page === p ? 'page' : undefined} onClick={() => go(p)}>
-            <Icon size={18}/><span>{label}</span>{p === 'runs' && count + reviews.running + sdd.running + graphify.running > 0 && <b>{count + reviews.running + sdd.running + graphify.running}</b>}
+            <Icon size={18}/><span>{label}</span>{personal.length>0 && <b data-unread={personal.some(t=>t.personal.unread)}>{personal.length}</b>}{p === 'runs' && count + reviews.running + sdd.running + graphify.running > 0 && <b>{count + reviews.running + sdd.running + graphify.running}</b>}
           </button>
         })}
       </div>)}</nav>
@@ -272,8 +296,8 @@ export default function App() {
           <span className="wb-crumb"><FolderGit2 size={16}/>射频研发 <ChevronRight size={14}/></span><strong>{pages[page][0]}</strong>
         </div>
         <div className="wb-tools">
-          <button className="wb-search" aria-label="搜索" onClick={() => setPopup('search')}><Search size={16}/><span>搜索工单、运行、资料</span><kbd>Ctrl K</kbd></button>
-          {!['review', 'sdd', 'graphify', 'dt'].includes(page) && <Environment env={env} set={setEnv}/>}
+          <button className="wb-search" aria-label="搜索" onClick={() => setPopup('search')}><Search size={16}/><span>搜索 PR、DTS、运行、资料</span><kbd>Ctrl K</kbd></button>
+          {!workType && !['review', 'sdd', 'graphify', 'dt'].includes(page) && <Environment env={env} set={setEnv}/>}
           <button className="wb-icon" aria-label="查看待办" onClick={() => setPopup('inbox')}><Bell size={18}/><TaskCount runs={runs}/></button>
         </div>
       </header>
@@ -294,7 +318,7 @@ export default function App() {
               {page === 'dashboard' ? <span className="demo-mark"><FlaskConical size={13}/>模拟模式</span> : <Running runs={runs} reviews={reviews.running + sdd.running + graphify.running}/>}
             </div>
             <div className="wb-inline">
-              <button className="wb-btn" onClick={() => setPopup('task')}><SquarePlus size={15}/>新建工单</button>
+              <button className="wb-btn" onClick={() => setPopup('task')}><SquarePlus size={15}/>新建 PR / DTS</button>
               <button className="wb-btn primary" onClick={() => {setPickerTask(''); setPopup('picker')}}><Plus size={17}/>发起任务</button>
             </div>
           </div>
@@ -310,9 +334,8 @@ export default function App() {
         {(page === 'cp' || page === 'logs') &&
           <AnalysisPage key={page + initialTask + preset?.id} kind={page} runs={runs} taskId={initialTask} preset={preset}
             env={env} start={start} open={openRun} visit={go}/>}
-        {page === 'tasks' && <>
-          <TasksModule summary={summary} tasks={tasks} viewMode={view} setViewMode={setView} filter={filter} setFilter={setFilter} onOpenTask={openTask} onOpenNewModal={()=>setPopup('task')}/>
-        </>}
+        {workType && <TasksModule key={workType} type={workType} tasks={tasks.filter(t=>t.type===workType)}
+          summary={summary} change={change} open={openTask} create={()=>setPopup('task')}/>}
         {page === 'pa' && <><div className="wb-title"><h1>PA 曲线分析</h1><span className="demo-mark">模拟诊断</span></div>
           {initialTask && <div className="panel-note">本次诊断将关联 {initialTask}<button className="wb-link" onClick={()=>setInitialTask('')}>取消指定</button></div>}
           <PaAnalyzerModule datasets={datasets} setDatasets={setDatasets} selectedId={pa} setSelectedId={setPa} onShowToast={notify} onOpenLinkedTask={openTask}
@@ -325,11 +348,20 @@ export default function App() {
       </main>
     </div>
     {popup === 'picker' && <Picker select={choose} close={close}/>}
-    {popup === 'task' && <NewTaskModal nextIds={{REQ:nextId('REQ'),ISS:nextId('ISS')}} stages={WORKFLOW_STAGES} paDatasets={datasets} onClose={close} onCreate={t=>{setTasks([t,...tasks]);openTask(t.id)}}/>}
+    {popup === 'task' && <NewTaskModal initialType={workType} nextIds={{REQ:nextId('REQ'),ISS:nextId('ISS')}} stages={WORKFLOW_STAGES} paDatasets={datasets} onClose={close} onCreate={t=>{setTasks([track(t),...tasks]);openTask(t.id)}}/>}
     {popup === 'skill' && <NewSkillModal stages={WORKFLOW_STAGES} onClose={close} onCreate={s=>{setSkills([s,...skills]);openSkill(s.id)}}/>}
-    {activeTask && <TaskDetailDrawer task={activeTask} key={activeTask.id} enabledSkills={skills.filter(s=>s.enabled)} paDataset={datasets.find(d=>d.id===activeTask.linkedPaId) ?? null}
-      runs={runs.filter(r=>r.taskId===taskId || r.issueId===taskId)} onOpenRun={openRun} onStart={startSkill} remote={env==='linux'}
-      onClose={close} onStatusChange={status=>patchTask(taskId,{status})} onAppendTimeline={e=>patchTask(taskId,{timeline:[e,...activeTask.timeline]})} onJumpPa={showPa} onCopy={copy}/>}
+    {activeTask && <TaskDetail task={activeTask} key={activeTask.id} tasks={tasks} initial={editing}
+      skills={skills.filter(s=>s.enabled)} dataset={datasets.find(d=>d.id===activeTask.linkedPaId)}
+      runs={runs.filter(r=>r.taskId===taskId || r.issueId===taskId)} openRun={openRun} start={startSkill} remote={env==='linux'}
+      links={[
+        ...(sdd.data?.runs??[]).filter(r=>r.task_id===taskId).map(r=>({href:'#sdd/'+r.id,title:'SDD · '+r.title})),
+        ...(reviews.data?.runs??[]).filter(r=>r.task===taskId).map(r=>({href:'#review/'+r.id,title:'MR !'+r.iid+' · '+r.title})),
+        ...dtReports.filter(r=>r.task_id===taskId).map(r=>({href:'#dt/'+r.id,title:'DT · '+r.title})),
+        ...(graphify.data?.runs??[]).filter(r=>r.task_id===taskId).map(r=>({href:'#graphify/'+r.id,title:'Graphify · '+r.project})),
+      ]}
+      close={close} change={change} open={openTask} copy={copy} launch={kind=>go(kind,taskId)}
+      relate={(other,link)=>setTasks(prev=>relate(prev,taskId,other,link))}
+      save={(mode,text,status)=>setTasks(prev=>prev.map(t=>t.id===taskId?record(t,mode,text,status):t))}/>}
     {skill && <SkillContractDrawer skill={skill} onClose={close} onToggleEnabled={()=>toggleSkill(skillId)} onToggleRule={id=>setSkills(skills.map(s=>s.id===skillId ? {...s,rules:s.rules.map(r=>r.id===id ? {...r,enabled:!r.enabled}:r)}:s))} onCopy={copy}/>}
     {run && <RunDetail key={run.id} run={run} close={close} task={tasks.find(t=>t.id===run.taskId)}
       action={a=>setRuns(prev=>prev.map(r=>r.id===run.id ? decide(r,a,Date.now()):r))}
@@ -345,7 +377,7 @@ export default function App() {
         <div className="wb-row"><h2>{popup === 'search' ? '全局搜索' : '通知中心'}</h2><button className="wb-icon" aria-label="关闭" onClick={close}><X size={17}/></button></div>
         {popup==='inbox' ? <Inbox runs={runs} open={openRun} full/> :
           <div className="wb-form wb-history">
-            <input autoFocus placeholder="输入工具、工单号、运行名称、Skill 或资料" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter') found[0]?.action()}}/>
+            <input autoFocus placeholder="搜索 PR、DTS、工具、运行、Skill 或资料" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter') found[0]?.action()}}/>
             {found.map(row=><button key={row.title} onClick={row.action}>{row.title}<ChevronRight size={15}/></button>)}
             {!found.length && <p>没有匹配结果</p>}
           </div>}

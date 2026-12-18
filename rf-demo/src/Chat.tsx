@@ -40,8 +40,8 @@ function greeting() {
 
 function reply(drafts:Draft[],text:string) {
   if (!drafts.length) return /^(你好|hello|hi|嗨)[呀啊!！,.，。\s]*$/i.test(text)
-    ? `你好，${PROFILE_NAME}。想做一次仿真，还是一起看看最近的工单？输入 / 可以选择工具。`
-    : '暂时没匹配到工作流。可以补充任务名或工单号，也可以输入 / 选择工具。'
+    ? `你好，${PROFILE_NAME}。想做一次仿真，还是一起看看最近的 PR？输入 / 可以选择工具。`
+    : '暂时没匹配到工作流。可以补充任务名、PR 或 DTS 编号，也可以输入 / 选择工具。'
   if (drafts.length === 1) return summaries[drafts[0].kind]
   if (drafts.every(d=>d.kind==='fir')) return '已按抽头数分成两组仿真。建议保持采样率、截止频率、窗函数和量化位宽一致，再对比两组频响。'
   if (drafts.length===2 && drafts[0].kind==='review' && drafts[1].kind==='dt')
@@ -85,7 +85,7 @@ export function Chat({open,plan,showTask}:Props) {
     const {ticket,intent}=resolveIntent(text,history.at(-1)?.intent)
     const task=tasks.find(t=>t.id===ticket)
     const drafts=ticket && !task ? [] : suggest(intent)
-    const answer = ticket && !task ? '未找到工单 '+ticket+'。请核对编号，或点加号从已有工单中选择。' :
+    const answer = ticket && !task ? '未找到 '+ticket+'。请核对编号，或点击加号选择 PR 或 DTS。' :
       task && drafts.length===0 ? task.title+' · '+task.status+'。'+(task.timeline[0]?.content || task.spec) : reply(drafts,text)
     const turn = {text, intent, ticket, answer, drafts}
     setThreads(threads.map((list,i)=>i===index ? [...list,turn] : list))

@@ -579,7 +579,10 @@ def render_markdown(run, step):
     if not data:
         return ""
     title = run.get("title") or "未命名需求"
-    task = run.get("task_id") or "未关联工单"
+    task_id = run.get("task_id") or ""
+    prefix = task_id.upper()
+    kind = "DTS" if prefix.startswith(("ISS-", "DTS")) else "PR" if prefix.startswith(("REQ-", "PR")) else "PR / DTS"
+    task = f"关联 {kind}：{task_id}" if task_id else "PR / DTS：未关联"
     git = run.get("git") or {}
     base_ref = f"`{git.get('base_branch') or 'HEAD'} @ {(git.get('base_sha') or '')[:7]}`"
 
@@ -587,7 +590,7 @@ def render_markdown(run, step):
         lines = [f"# 需求规格 · {title}", ""]
         targets = "、".join(data["targets"]) if data["targets"] else "通用"
         gate = QUALITY_LABELS.get(data["quality_gate"], data["quality_gate"])
-        lines.append(f"- 项目：`{run['project']}` ｜ 关联工单：{task} ｜ 适用目标：{targets}")
+        lines.append(f"- 项目：`{run['project']}` ｜ {task} ｜ 适用目标：{targets}")
         lines.append(f"- 质量判定：**{data['quality_gate']}（{gate}）** — {data['quality_summary'] or '已完成核查'}")
         lines.append(f"- 版本：v{info['version']}（基线 {base_ref}）")
         lines.append("")
@@ -667,7 +670,7 @@ def render_markdown(run, step):
         lines = [
             f"# 详细设计 · {title}",
             "",
-            f"- 关联工单：{task} ｜ 适用目标：{targets} ｜ 依据规格：需求规格 v{spec_v}（基线 {base_ref}）",
+            f"- {task} ｜ 适用目标：{targets} ｜ 依据规格：需求规格 v{spec_v}（基线 {base_ref}）",
             f"- 设计目标：{data['design_goal']}",
             "",
             "## 1. 方案决策与复用",
@@ -837,7 +840,7 @@ def render_markdown(run, step):
         lines = [
             f"# DT 行为用例设计 · {title}",
             "",
-            f"- 关联工单：{task} ｜ 变更分支：`{git.get('branch') or '—'}`",
+            f"- {task} ｜ 变更分支：`{git.get('branch') or '—'}`",
             f"- 覆盖综述：{data['summary']}",
             "",
         ]
@@ -933,7 +936,7 @@ def build_step_prompt(run, step, feature_docs, revision_instruction="", diff_tex
             "仅 light 且原文无领域需求时允许 domain_requirements 留空。feasibility 简述现有能力、限制与未核实依赖。\n"
             f"工程师指定深度（auto 时自行判断）：{run.get('depth', 'auto')}。\n"
             f"{pre_hint}\n\n"
-            f"【关联工单】{run.get('task_id') or '无'}\n"
+            f"【关联 PR / DTS】{run.get('task_id') or '无'}\n"
             f"【原始需求】\n{run['raw_requirement']}"
             f"{rev_block}"
         )

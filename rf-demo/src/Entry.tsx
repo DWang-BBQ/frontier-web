@@ -111,7 +111,7 @@ export function Planner({ taskIds, open, intent }:PlannerProps) {
           onSubmit={preview} autoFocus={!submitted} placeholder="描述你的目标，或输入 / 选择工具"/>
         <p>本地模拟 · 确认后再启动任务</p>
       </div>
-      {submitted && <p role="status" className="plan-reply">{missing ? '未找到工单 '+ticket+'，请检查编号。' :
+      {submitted && <p role="status" className="plan-reply">{missing ? '未找到 '+ticket+'，请检查编号。' :
         drafts.length ? (ticket ? ticket+' · ' : '')+'已生成 '+drafts.length+' 份执行计划' :
         '暂未匹配到工具。输入 / 选择工具，或试试下面的示例。'}</p>}
       {!missing && drafts.map(d => <Plan key={d.kind+'-'+d.taps} draft={d} open={()=>open(d,ticket)}/>)}

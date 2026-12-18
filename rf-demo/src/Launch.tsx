@@ -103,7 +103,7 @@ export function Setup({ kind, tasks, initialTask, env, start, runs, open, preset
       <div className="wb-stack">
         <section className="wb-card wb-form">
           <h3>{isFir ? 'FIR 低通滤波器' : '任务配置'}</h3>
-          <label>关联工单<select value={taskId} onChange={e => setTask(e.target.value)}>
+          <label>关联 PR / DTS<select value={taskId} onChange={e => setTask(e.target.value)}>
             {isFir && <option value="">独立实验</option>}
             {tasks.map(t => <option key={t.id} value={t.id}>{t.id} · {t.title}</option>)}
           </select></label>

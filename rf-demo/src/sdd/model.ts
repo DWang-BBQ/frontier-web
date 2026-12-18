@@ -1,3 +1,5 @@
+import { linkedWorkLabel } from '../data.ts'
+
 export const STEPS = ['spec', 'design', 'code', 'dt'] as const
 export type SddStep = typeof STEPS[number]
 export type GitMode = 'repo' | 'worktree'
@@ -281,7 +283,7 @@ const cell = (value: string) => value.trim().replaceAll('|', '\\|').replaceAll('
 
 export function renderMarkdown(run: SddRun, step: SddStep): string {
   const baseRef = `\`${run.git.base_branch || 'HEAD'} @ ${run.git.base_sha.slice(0, 7)}\``
-  const task = run.task_id || '未关联工单'
+  const task = linkedWorkLabel(run.task_id)
 
   if (step === 'spec') {
     const info = run.steps.spec
@@ -290,7 +292,7 @@ export function renderMarkdown(run: SddRun, step: SddStep): string {
     const lines = [
       `# 需求规格 · ${run.title}`,
       '',
-      `- 项目：\`${run.project}\` ｜ 关联工单：${task} ｜ 适用目标：${data.targets.join('、') || '通用'}`,
+      `- 项目：\`${run.project}\` ｜ ${task} ｜ 适用目标：${data.targets.join('、') || '通用'}`,
       `- 质量判定：**${data.quality_gate}（${QUALITY_LABELS[data.quality_gate]}）** — ${data.quality_summary}`,
       `- 版本：v${info.version}（基线 ${baseRef}）`,
       '',
@@ -362,7 +364,7 @@ export function renderMarkdown(run: SddRun, step: SddStep): string {
     const specV = info.based_on.spec_v ?? run.steps.spec.version
     const lines = [
       `# 详细设计 · ${run.title}`, '',
-      `- 关联工单：${task} ｜ 适用目标：${targets} ｜ 依据规格：需求规格 v${specV}（基线 ${baseRef}）`,
+      `- ${task} ｜ 适用目标：${targets} ｜ 依据规格：需求规格 v${specV}（基线 ${baseRef}）`,
       `- 设计目标：${data.design_goal}`, '',
       '## 1. 方案决策与复用', '',
       `- **选定方案**：${data.solution.selected}`,
@@ -495,7 +497,7 @@ export function renderMarkdown(run: SddRun, step: SddStep): string {
   if (!data) return ''
   const lines = [
     `# DT 行为用例设计 · ${run.title}`, '',
-    `- 关联工单：${task} ｜ 变更分支：\`${run.git.branch}\``,
+    `- ${task} ｜ 变更分支：\`${run.git.branch}\``,
     `- 覆盖综述：${data.summary}`, '',
   ]
   if (data.code_gaps.length) {

@@ -5,9 +5,16 @@
 - 直接打开 [dist/Frontier-RF.html](./dist/Frontier-RF.html) 体验单文件版。该文件由构建生成，可以单独复制。不同浏览器、地址与离线文件的记录各自独立。
 - 打开或刷新首页时，Frontier 标志会短暂出现。点击、按键或滚动均可跳过。直接进入其他页面、站内返回首页或启用系统的“减少动态效果”时，会跳过片头。
 - 研发环境使用 Node.js 24。首次安装依赖运行 `npm ci`，然后 `npm run dev`。用 `npm test`、`npm run lint` 和 `npm run build` 验证与打包。
-- 首页进入 Chat 或 Workflow，也可从左侧直达各工具。用 `Ctrl+K` 搜索工具、工单、运行、Skill 和资料，按 `Esc` 关闭详情。试用建议见[设计说明](../implementation_plan_v2.md)。
-- 在智能对话或工作流里，输入 `/` 选择工具，点 `+` 关联工单。按 `Enter` 发送或生成计划，按 `Shift+Enter` 换行。智能对话使用本地规则，试试“对 ISS-048 做 Review”，再发“再做 DT”，点“转到工作流”查看带工单的计划。对话在页面内切换时保留，刷新后清空。麦克风与声波按钮只演示示例文字，不采集音频。
+- 首页进入 Chat 或 Workflow，也可从左侧直达各工具。用 `Ctrl+K` 搜索工具、PR、DTS、运行、Skill 和资料，按 `Esc` 关闭详情。试用建议见[设计说明](../implementation_plan_v2.md)。
+- 在智能对话或工作流里，输入 `/` 选择工具，点 `+` 关联 PR 或 DTS。按 `Enter` 发送或生成计划，按 `Shift+Enter` 换行。智能对话使用本地规则，试试“对 ISS-048 做 Review”，再发“再做 DT”，点“转到工作流”查看关联该 DTS 的计划。对话在页面内切换时保留，刷新后清空。麦克风与声波按钮只演示示例文字，不采集音频。
 - 代码开发的 Review 和 DT 门禁可分别执行。Graphify 展示内置示例模块，BBIT 日志来自模拟射频 UT。CP 分析用虚拟扫功率数据演示 LMBA 两路输入的幅相关系。所有示例均未连接实际仓库、板卡或供方数据源。
+
+## 我的工作
+
+- **Version Plan**（`#version-plan`）跟踪个人系统需求。原始需求只读，点击阶段线可调整个人进度。详情内可记录进展、核对交付项，也可把 PR 编号、标题和原始描述带到 SDD 页面。旧地址 `#tasks` 会打开 Version Plan。
+- **DTS**（`#dts`）跟踪问题。打开后默认写私人备注。点击问题状态或「同步 DTS」可预览状态变化和进展正文，确认后仅更新本地示例。「定位与验证」可记录复现条件、根因和回归结果。
+- 列表中按 `/` 搜索当前视图，按 `J`、`K` 选择，按 `Enter` 打开详情。点击信号格设置个人优先级，星标关注，图钉置顶。提醒在页面内显示。导出当前筛选结果会包含进展、下一步和等待事项，排除私人备注、草稿和定位笔记。
+- 本版使用浏览器本地存储和示例数据，尚未连接 PR 或 DTS 的 MCP。新建事项仅在当前浏览器保存，Agent 栏的即时答复使用本地规则。详情的「关联」页可查看已关联的本机运行与报告。
 
 ## SDD 规格驱动开发（Codex）
 
@@ -52,7 +59,7 @@ python -m bridge.service
 
 ### 运行与讨论
 
-- 仅手动检视。浏览器提交 MR 链接、Agent 和可选工单编号，本机服务按配置查找仓库和引擎。运行中心单独列出 MR 检视，离开页面不停止运行。检视期间用 SSE 更新阶段记录，完整日志保存在运行目录。
+- 仅手动检视。浏览器提交 MR 链接、Agent 和可选的 PR 或 DTS 编号，本机服务按配置查找仓库和引擎。运行中心单独列出 MR 检视，离开页面不停止运行。检视期间用 SSE 更新阶段记录，完整日志保存在运行目录。
 - 同一站点、项目、MR、基线、提交版本、Agent 及配置复用进行中或已完成的检视。失败、取消或部分完成时，重试会创建独立目录，只复制同版本的 state.json，由引擎核对指纹后决定能否恢复。版本变化时开启新检视。结束时核对报告版本和 CodeHub 当前版本，无法确认时不显示建议通过。已完成报告为历史快照，点击「检查新版本」可重新核对。
 - 检视使用所选 Agent 作为主后端，并向 `review.py` 传入 `--fallback-backends codeagent,codex`。引擎可能自动切换至另一个后端，请确认两个后端均获准处理项目代码。
 - 行为变化按场景展示 before、after 和 delta。意见优先按场景关联，其次按影响或变更关联。Ask 解释触发条件和误报可能，Plan 给出预期行为、修改步骤与 UT 建议。发送问题会将本条意见、相关行为、变更摘要、测试建议、可获取的同版本文件差异和最近六轮讨论交给发起检视时选定的 CLI。讨论不自动切换后端。工作台不会自动应用修改、发布评论或合入。
@@ -69,7 +76,7 @@ python -m bridge.service
 | 封面、问候语和工作流标题 | [975 圆体 SC](https://github.com/lxgw/975Yuan) 26.207 | 固定标题文案，400 / 700 |
 | 中文界面和正文 | [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 2.004 | 源码中的中文和符号，可变字重 |
 | 英文和品牌字 | [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) | @fontsource-variable/plus-jakarta-sans 5.3.1 的 Latin 可变正体 |
-| 工单号、代码、数值输入和坐标刻度 | [Geist Mono](https://github.com/vercel/geist-font) | @fontsource-variable/geist-mono 5.3.1 的 Latin 可变正体 |
+| PR 和 DTS 编号、代码、数值输入和坐标刻度 | [Geist Mono](https://github.com/vercel/geist-font) | @fontsource-variable/geist-mono 5.3.1 的 Latin 可变正体 |
 
 自定义输入和导入内容若包含子集以外的汉字，会使用设备上的中文字体。更新界面用字时可用 `fonttools` 和 `brotli` 重新生成中文子集。将原版 `NotoSansSC[wght].ttf` 另存为 `NotoSansSC.ttf`，与 `LXGW975YuanSC-400W.ttf`、`LXGW975YuanSC-700W.ttf` 放到同一目录。标题有改动时，先同步 [脚本](./scripts/subset-fonts.py) 中的 `DISPLAY`，再从 rf-demo 运行 `python scripts/subset-fonts.py <字体目录>` 并重新构建。
 

@@ -190,7 +190,7 @@ export function progress(r: Run, now: number) {
 
 export function seedRuns(now: number): Run[] {
   const seed = (num: number, input: Partial<Launch> & Pick<Launch, 'title' | 'kind' | 'taskId'>, seconds: number, duration: number) =>
-    advance(createRun('RUN-' + num, { env: 'local', input: '按关联工单的验收目标执行', ...input }, now - seconds * 1000, duration), now)
+    advance(createRun('RUN-' + num, { env: 'local', input: '按关联 PR 或 DTS 的验收目标执行', ...input }, now - seconds * 1000, duration), now)
   return [
     seed(128, { kind: 'fir', title: '100 MHz 宽带 FIR 系数生成', taskId: 'REQ-012', fir: baseFir, input: '63 taps · Hamming · Q1.15' }, 157, 65000),
     seed(127, { kind: 'pa', title: '高温突发 ACLR 漂移定位', taskId: 'ISS-045', dataset: 'pa-case-2', env: 'linux', input: '85 °C · 前 2 ms 突发信号' }, 178, 145000),

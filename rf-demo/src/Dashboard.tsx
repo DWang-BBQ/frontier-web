@@ -99,7 +99,7 @@ export function RunTable({ runs, open, more }: {runs:Run[]; open:(id:string)=>vo
         <div className="wb-tabs">{['全部','运行中','待处理','异常','已完成','已终止'].map((t,i) =>
           <button key={t} aria-pressed={tab === i} onClick={() => filter(i)}>{t}</button>)}</div>}
     </div>
-    <div className="run-grid run-head"><span>任务名称</span><span>关联工单</span><span>执行环境</span><span>当前步骤</span><span>进度</span><span>状态</span><span/></div>
+    <div className="run-grid run-head"><span>任务名称</span><span>PR / DTS</span><span>执行环境</span><span>当前步骤</span><span>进度</span><span>状态</span><span/></div>
     {visible.map(r => {
       const steps = planFor(r)
       const pct = progress(r, now)

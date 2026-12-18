@@ -2,6 +2,13 @@ export const PROFILE_NAME = 'kuro';
 
 export type TaskStatus = '待分诊' | '进行中' | '待验证' | '已闭环';
 export type TaskType = 'REQ' | 'ISS';
+
+export function linkedWorkLabel(id: string) {
+  if (!id) return 'PR / DTS：未关联'
+  const kind = /^(ISS-|DTS)/i.test(id) ? 'DTS' : /^(REQ-|PR)/i.test(id) ? 'PR' : 'PR / DTS'
+  return `关联 ${kind}：${id}`
+}
+
 export type ChartType = 'spectrum' | 'amam' | 'ampm';
 export type SeriesKey = 'before' | 'after' | 'sim';
 
