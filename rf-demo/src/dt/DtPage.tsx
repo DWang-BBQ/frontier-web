@@ -80,7 +80,7 @@ function StartDt({ tasks, initial, reports, onLaunch }: StartProps) {
     <header className="workflow-lead">
       <div>
         <p>DT 门禁</p>
-        <h1>回归有据，<strong>合入有底<span>。</span></strong></h1>
+        <h1>有了边界，<strong>探索更安心<span>。</span></strong></h1>
       </div>
       <DtGateTrace/>
     </header>

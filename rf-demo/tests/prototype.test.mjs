@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createRun, advance, decide, pendingRuns, planFor, plans, progress, seedRuns, stateLabel, tools, toolGroups, verdict } from '../src/runs.ts'
+import { createRun, advance, decide, pendingRuns, planFor, plans, progress, seedRuns, stateLabel, tools, toolGroups, verdict, workflows } from '../src/runs.ts'
 import { baseFir, design, validFir } from '../src/fir.ts'
 import { compareSamples, cpSets, logEntries, modules, neighbors, relativeInput } from '../src/analysis.ts'
 import { report } from '../src/reports.ts'
@@ -29,6 +29,8 @@ test('Chat and Workflow recognize the same commands and preserve FIR parameters'
     assert.deepEqual(suggest('/' + shortcut), [{kind}])
   }
   assert.deepEqual(suggest('/fir 63/95 taps'), [{kind:'fir',taps:63},{kind:'fir',taps:95}])
+  assert.deepEqual(suggest('/fvtool'), [{kind:'fir'}])
+  assert.equal(workflows.fir, 'fvtool')
   assert.deepEqual(suggest('MCP dialog preview'), [])
 })
 

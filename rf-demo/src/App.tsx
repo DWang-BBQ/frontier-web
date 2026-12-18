@@ -25,13 +25,14 @@ import { GraphifyList, GraphifyPage } from './graphify/GraphifyPage'
 import { useGraphify } from './graphify/api'
 import { DtList, DtPage } from './dt/DtPage'
 import { loadDtReports, type DtGateReport } from './dt/model'
+import { FvtoolPage } from './fvtool/FvtoolPage'
 import { saveFile } from './reports'
 
 const pages = {
   home: ['首页', House], chat: ['智能对话', MessageCircle], workflow: ['工作流', Workflow],
   dashboard: ['工作台', LayoutDashboard], runs: ['运行中心', SquareTerminal],
   'version-plan': ['Version Plan', Milestone], dts: ['DTS', CircleDot],
-  sdd: [workflows.sdd, icons.sdd], fir: [workflows.fir, icons.fir], pa: [workflows.pa, icons.pa],
+  sdd: [workflows.sdd, icons.sdd], fir: ['FVTool', icons.fir], pa: [workflows.pa, icons.pa],
   cp: [workflows.cp, icons.cp], review: [workflows.review, icons.review], dt: [workflows.dt, icons.dt],
   graphify: [workflows.graphify, icons.graphify], board: [workflows.board, icons.board], logs: [workflows.logs, icons.logs],
   guide: ['流程指引', GitBranch], docs: ['资料与复盘', BookOpen], skills: ['Skills 与插件', Boxes],
@@ -55,6 +56,7 @@ function initial() {
 function currentPage(): Page {
   const v = location.hash.slice(1)
   if (v === 'tasks') return 'version-plan'
+  if (v === 'fvtool' || v === 'fir/studio') return 'fir'
   if (v.startsWith('review/')) return 'review'
   if (v.startsWith('sdd/')) return 'sdd'
   if (v.startsWith('graphify/')) return 'graphify'
@@ -99,6 +101,7 @@ export default function App() {
   const [initialTask, setInitialTask] = useState('')
   const [preset, setPreset] = useState<Run>()
   const [taps, setTaps] = useState<number>()
+  const [firStudio, setFirStudio] = useState(location.hash === '#fir/studio')
   const [popup, setPopup] = useState<'task'|'skill'|'picker'|'search'|'inbox'|''>('')
   const [query, setQuery] = useState('')
   const [expanded, expand] = useState(false)
@@ -157,6 +160,7 @@ export default function App() {
       setSddId(currentSdd())
       setGraphifyId(currentGraphify())
       setDtId(currentDt())
+      setFirStudio(location.hash === '#fir/studio')
       setPage(currentPage()); setInitialTask(''); setPreset(undefined); setTaps(undefined)
       close(); window.scrollTo(0,0)
     }
@@ -189,6 +193,7 @@ export default function App() {
     setSddId('')
     setGraphifyId('')
     setDtId('')
+    setFirStudio(false)
     setInitialTask(item); setPreset(source); setTaps(requestedTaps)
     if (p==='pa' && item) setPa(tasks.find(t=>t.id===item)?.linkedPaId ?? pa)
     if (location.hash !== '#' + p) history.pushState(null, '', '#' + p)
@@ -297,7 +302,7 @@ export default function App() {
         </div>
         <div className="wb-tools">
           <button className="wb-search" aria-label="搜索" onClick={() => setPopup('search')}><Search size={16}/><span>搜索 PR、DTS、运行、资料</span><kbd>Ctrl K</kbd></button>
-          {!workType && !['review', 'sdd', 'graphify', 'dt'].includes(page) && <Environment env={env} set={setEnv}/>}
+          {!workType && !['review', 'sdd', 'graphify', 'dt', 'fir'].includes(page) && <Environment env={env} set={setEnv}/>}
           <button className="wb-icon" aria-label="查看待办" onClick={() => setPopup('inbox')}><Bell size={18}/><TaskCount runs={runs}/></button>
         </div>
       </header>
@@ -329,8 +334,16 @@ export default function App() {
         {page==='sdd'&&<SddPage key={sddId+initialTask} id={sddId} service={sdd} tasks={tasks} initial={initialTask} copy={copy}/>}
         {page==='graphify'&&<GraphifyPage key={graphifyId+initialTask} id={graphifyId} service={graphify} tasks={tasks} initial={initialTask} copy={copy} visit={go}/>}
         {page==='dt'&&<DtPage key={dtId+initialTask} id={dtId} tasks={tasks} initial={initialTask} copy={copy} visit={go} reports={dtReports} onSaveReports={setDtReports}/>}
-        {(page === 'fir' || page === 'board') &&
-          <Setup key={page + initialTask + preset?.id + taps} kind={page} tasks={tasks} initialTask={initialTask} env={env} start={start} runs={runs} open={openRun} preset={preset} taps={taps}/>}
+        {page === 'fir' &&
+          <FvtoolPage studio={firStudio} initialTaps={taps} copy={copy} notify={notify}
+            onNavigate={studio => {
+              const hash = studio ? '#fir/studio' : '#fir'
+              if (location.hash !== hash) history.pushState(null, '', hash)
+              setFirStudio(studio)
+              window.scrollTo(0, 0)
+            }}/>}
+        {page === 'board' &&
+          <Setup key={page + initialTask + preset?.id + taps} kind="board" tasks={tasks} initialTask={initialTask} env={env} start={start} runs={runs} open={openRun} preset={preset} taps={taps}/>}
         {(page === 'cp' || page === 'logs') &&
           <AnalysisPage key={page + initialTask + preset?.id} kind={page} runs={runs} taskId={initialTask} preset={preset}
             env={env} start={start} open={openRun} visit={go}/>}

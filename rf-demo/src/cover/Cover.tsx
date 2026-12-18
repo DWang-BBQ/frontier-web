@@ -55,7 +55,7 @@ export function Cover({ runs, open, visit }:CoverProps) {
         <button key={kind} onClick={()=>visit(kind)}>
           <DoorMark chat={!i}/>
           <div><strong>{i?'Workflow':'Chat'}</strong><b>{i?'工作流':'智能对话'}</b>
-            <p>{i?'每一段信号，都值得探索。':'就从想法出发。'}</p></div>
+            <p>{i?'一个想法，不止一条路。':'今天想聊点什么？'}</p></div>
           <ArrowUpRight size={27} strokeWidth={1.6}/>
         </button>)}
     </div>

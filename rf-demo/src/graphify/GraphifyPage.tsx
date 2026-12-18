@@ -81,7 +81,7 @@ function StartGraphify({ service: s, tasks, initial }: { service: GraphifyServic
     <header className="workflow-lead">
       <div>
         <p>Graphify</p>
-        <h1>读懂架构，<strong>再动一行代码<span>。</span></strong></h1>
+        <h1>思路，<strong>沿着连线展开<span>。</span></strong></h1>
       </div>
       <GraphTrace/>
     </header>

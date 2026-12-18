@@ -113,7 +113,7 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
     <header className="workflow-lead">
       <div>
         <p>SDD 开发</p>
-        <h1>先定规格，<strong>再落代码<span>。</span></strong></h1>
+        <h1>聊着聊着，<strong>设计有了轮廓<span>。</span></strong></h1>
       </div>
       <SddTrace/>
     </header>
@@ -152,7 +152,7 @@ function StartSdd({ service: s, tasks, initial }: { service: SddService; tasks: 
             e.preventDefault()
             void upload(e.clipboardData.files)
           }}
-          placeholder={dragging ? '松开添加需求文件' : attachments.length ? '补充需求（可选）…' : '描述需求或拖入文件…'}/>
+          placeholder={dragging ? '松开添加需求文件' : attachments.length ? '补充需求（可选）…' : '写下你的想法，或拖入需求文件…'}/>
       </LaunchComposer>
       {!!attachments.length && <div className="sdd-attachments" aria-label="需求附件">
         {attachments.map(file => <div className="sdd-attachment" key={file.name}>

@@ -2,7 +2,7 @@ import { baseFir, type FirInput } from './fir.ts'
 
 export const workflows = {
   sdd: 'SDD 开发',
-  fir: 'DPD / CFR 仿真',
+  fir: 'fvtool',
   pa: 'PA 曲线分析',
   cp: 'CP 分析',
   review: 'Review',

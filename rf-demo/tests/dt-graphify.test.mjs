@@ -4,13 +4,16 @@ import config from '../vite.config.ts'
 import { functionGraph, moduleChains, localGraphQuery, neighborsOf, sampleGraphData, sampleGraphRun } from '../src/graphify/model.ts'
 import { buildSimulatedReport, evaluateGate, renderDtMarkdown, reproCommand, sampleBlockedDt, samplePassedDt } from '../src/dt/model.ts'
 
-test('Vite proxies /api/graphify in both server and preview with loopback-only bypass', () => {
+test('Vite proxies /api/graphify and /api/fvtool in both server and preview with loopback-only bypass', () => {
   const keys = Object.keys(config.server.proxy)
   assert.deepEqual(Object.keys(config.preview.proxy), keys)
   const matched = keys.find(k => new RegExp(k).test('/api/graphify'))
   assert.ok(matched, 'expected /api/graphify proxy rule')
   assert.ok(new RegExp(matched).test('/api/graphify/events'))
+  assert.ok(new RegExp(matched).test('/api/fvtool/capabilities'))
+  assert.ok(new RegExp(matched).test('/api/fvtool/design'))
   assert.ok(!new RegExp(matched).test('/api/graphify-other'))
+  assert.ok(!new RegExp(matched).test('/api/fvtool-other'))
   assert.equal(config.server.proxy[matched].bypass({ socket: { remoteAddress: '10.0.0.5' } }), false)
 })
 

@@ -21,7 +21,7 @@ export function suggest(text:string):Draft[] {
   if (/sdd|详设|需求开发/i.test(text)) add('sdd')
   if (/\breview\b|代码审查|代码评审|审查代码/i.test(text)) add('review')
   if (/\bdt\b|门禁/i.test(text)) add('dt')
-  if (/\b(?:fir|cfr)\b|滤波|仿真|抽头/i.test(text)) {
+  if (/\b(?:fir|iir|fvtool|cfr)\b|滤波|仿真|抽头/i.test(text)) {
     const taps = text.match(/(?:\d+\s*(?:和|与|、|及|,|，|\/|vs\.?|and)\s*)?\d+\s*(?:(?:个)?抽头|[- ]?taps?\b)/i)
     if (taps) {
       for (const value of new Set(taps[0].match(/\d+/g))) drafts.push({kind:'fir',taps:Number(value)})

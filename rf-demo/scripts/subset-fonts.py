@@ -9,7 +9,7 @@ from fontTools.ttLib import TTFont
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "public" / "fonts"
 # Fixed display copy. All other content falls through to the variable UI face.
-DISPLAY = "让想法，变成算法。每一段信号，都值得探索。每一次提交，都值得推敲。先定规格，再落代码。夜深了早上好中午好下午好晚上好"
+DISPLAY = "让想法，变成算法。一个想法，不止一条路。信号，也有形状。聊着聊着，设计有了轮廓。一起琢磨更好的写法。有了边界，探索更安心。思路，沿着连线展开。夜深了早上好中午好下午好晚上好"
 
 
 def export(path, text, filename):

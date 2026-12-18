@@ -97,7 +97,7 @@ export function Planner({ taskIds, open, intent }:PlannerProps) {
     <header className="workflow-lead">
       <div>
         <p>Workflow</p>
-        <h1>每一段信号，<strong>都值得探索<span>。</span></strong></h1>
+        <h1>一个想法，<strong>不止一条路<span>。</span></strong></h1>
       </div>
       <FlowMark/>
     </header>
@@ -108,7 +108,7 @@ export function Planner({ taskIds, open, intent }:PlannerProps) {
     {!agent ? <Plan draft={{kind:template}} open={()=>open({kind:template},'')} onTemplate={select}/> : <>
       <div className="plan-source">
         <Composer mode="workflow" value={query} onChange={value=>{setQuery(value);submit('')}}
-          onSubmit={preview} autoFocus={!submitted} placeholder="描述你的目标，或输入 / 选择工具"/>
+          onSubmit={preview} autoFocus={!submitted} placeholder="想试试什么？输入 / 选择工具"/>
         <p>本地模拟 · 确认后再启动任务</p>
       </div>
       {submitted && <p role="status" className="plan-reply">{missing ? '未找到 '+ticket+'，请检查编号。' :

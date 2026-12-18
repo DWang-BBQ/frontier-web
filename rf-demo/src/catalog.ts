@@ -8,7 +8,7 @@ export const icons = {
 
 export const descriptions: Record<Flow, string> = {
   sdd: '拆解需求规格、详细设计、分支代码变更与 DT 行为用例',
-  fir: '配置低通滤波器，预览并生成定点系数',
+  fir: '设计、分析与验收 FIR / IIR 浮点数字滤波器',
   pa: '对比 PA 曲线，定位 DPD 异常',
   cp: 'LMBA 双路输入 · 对比供方数据中的幅度与相位关系',
   review: '检视 CodeHub MR，对比行为变化，逐条讨论修改方案',

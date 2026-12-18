@@ -15,6 +15,7 @@ review.local.json
 .review/
 .sdd/
 .graphify/
+.fvtool/
 .venv/
 __pycache__/
 

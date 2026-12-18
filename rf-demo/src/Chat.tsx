@@ -40,7 +40,7 @@ function greeting() {
 
 function reply(drafts:Draft[],text:string) {
   if (!drafts.length) return /^(你好|hello|hi|嗨)[呀啊!！,.，。\s]*$/i.test(text)
-    ? `你好，${PROFILE_NAME}。想做一次仿真，还是一起看看最近的 PR？输入 / 可以选择工具。`
+    ? `你好，${PROFILE_NAME}。今天想聊点什么？输入 / 可以看看有哪些工具。`
     : '暂时没匹配到工作流。可以补充任务名、PR 或 DTS 编号，也可以输入 / 选择工具。'
   if (drafts.length === 1) return summaries[drafts[0].kind]
   if (drafts.every(d=>d.kind==='fir')) return '已按抽头数分成两组仿真。建议保持采样率、截止频率、窗函数和量化位宽一致，再对比两组频响。'
@@ -127,7 +127,7 @@ export function Chat({open,plan,showTask}:Props) {
         <path d="M4 11 6 4M11 15 20 6M16 22 24 20"/>
       </svg></h1>}
       <Composer mode="chat" value={query} onChange={setQuery} onSubmit={send}
-        placeholder={hasMessages?'继续提问，或输入 / 选择工具':'就从想法出发，输入 / 选择工具'}/>
+        placeholder={hasMessages?'接着聊，或输入 / 选择工具':'今天想聊点什么？输入 / 选择工具'}/>
       {!hasMessages && <div className="chat-starters">
         {samples.map(({icon:Icon,label,text})=><button key={label} onClick={()=>edit(text)}><Icon size={16}/>{label}</button>)}
       </div>}

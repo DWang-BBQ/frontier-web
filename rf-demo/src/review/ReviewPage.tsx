@@ -67,7 +67,7 @@ function StartReview({service:s,tasks,initial}:{service:Reviews;tasks:WorkbenchT
   }
   return <div className="rv rf-launch-page">
     <header className="workflow-lead">
-      <div><p>Code Review</p><h1>每一次提交，<strong>都值得推敲<span>。</span></strong></h1></div>
+      <div><p>Code Review</p><h1>一起琢磨<strong>更好的写法<span>。</span></strong></h1></div>
       <RevisionTrace/>
     </header>
     <form onSubmit={submit} className="rf-launch">

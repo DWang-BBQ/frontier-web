@@ -109,7 +109,7 @@ export function Composer({value,onChange,onSubmit,mode,placeholder,autoFocus,sco
       el.style.height = 'auto'
       if (!el.value) {
         el.placeholder = placeholder ?? '描述你的想法，或输入 / 选择工具'
-        if (el.scrollHeight > el.clientHeight) el.placeholder = mode==='scoped' ? '输入内容…' : mode==='chat' ? '就从想法出发…' : '描述你的目标…'
+        if (el.scrollHeight > el.clientHeight) el.placeholder = mode==='scoped' ? '输入内容…' : mode==='chat' ? '想聊点什么？' : '想试试什么？'
       }
       el.style.height = el.scrollHeight+'px'
     }
