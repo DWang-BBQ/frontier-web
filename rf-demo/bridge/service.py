@@ -243,7 +243,7 @@ def create_app(home=ROOT / ".review", config=None, sdd_home=None, graphify_home=
         if (not re.fullmatch(r"(127\.0\.0\.1|localhost)(:\d+)?", host)
                 or origin and origin != "http://" + host
                 or request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")
-                or request.method == "POST" and request.headers.get("x-frontier") not in ("review", "sdd", "graphify", "dt", "fvtool")):
+                or request.method == "POST" and request.headers.get("x-frontier") not in ("review", "sdd", "graphify", "dt", "dts", "fvtool")):
             return JSONResponse({"detail": "仅允许本机工作台访问。"}, status_code=403)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"

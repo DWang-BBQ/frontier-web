@@ -3,6 +3,7 @@ import { ArrowDownUp, Bell, CalendarDays, ChevronDown, Columns3, Download, Filte
 import type { TaskType } from './data'
 import { compare, day, finished, group, groupsFor, latest, overdue, shortDate, stage, views, type Change, type Mode, type Sort, type Tracked, type View } from './tracking'
 import { MarkButton, Priority, Roadmap, Status, WorkMark } from './WorkControls'
+import { DtsTicketRow } from './dts/DtsTicketRow'
 import './work.css'
 
 export interface WorkActions {
@@ -20,6 +21,8 @@ interface Props extends WorkActions {
   tasks:Tracked[]
   summary:(tasks:Tracked[])=>void
   create:()=>void
+  copy?:(text:string, message?:string)=>void
+  onOpenTransition?:(dtsNo:string)=>void
   dtsStatus?:DtsSyncStatus
 }
 
@@ -55,7 +58,7 @@ function WorkRow({task:t,change,open,board,today}:{task:Tracked;board:boolean;to
 
 const sortNames={priority:'优先级', due:'截止日期', recent:'最近更新'}
 
-export function TasksModule({type,tasks,change,open,summary,create,dtsStatus}:Props) {
+export function TasksModule({type,tasks,change,open,summary,create,copy,onOpenTransition,dtsStatus}:Props) {
   const plan=type==='REQ'
   const [view,setView]=useState<View>('mine')
   const [board,setBoard]=useState(false)
@@ -96,7 +99,7 @@ export function TasksModule({type,tasks,change,open,summary,create,dtsStatus}:Pr
         (e.target as HTMLElement).matches('input,select,textarea,[contenteditable]'))return
       if(e.key==='/'){e.preventDefault();search(true);el.querySelector<HTMLInputElement>('.work-search input')?.focus()}
       if(e.key!=='j' && e.key!=='k')return
-      const rows=Array.from(el.querySelectorAll<HTMLButtonElement>('.work-subject'))
+      const rows=Array.from(el.querySelectorAll<HTMLButtonElement>('.work-subject,.dts-title-btn'))
       const index=rows.findIndex(row=>row===document.activeElement)
       const next=rows[index<0?0:index+(e.key==='j'?1:-1)]
       if(next){e.preventDefault();next.focus();next.scrollIntoView({block:'nearest'})}
@@ -154,7 +157,11 @@ export function TasksModule({type,tasks,change,open,summary,create,dtsStatus}:Pr
         return items.length>0 && <section key={label}>
           <h2><button aria-expanded={!collapsed} onClick={()=>fold(collapsed?folded.filter(f=>f!==label):[...folded,label])}>
             <ChevronDown size={15}/>{label}<small>{items.length}</small></button></h2>
-          {!collapsed && items.map(t=><WorkRow key={t.id} task={t} change={change} open={open} board={board} today={today}/>)}
+          {!collapsed && items.map(t =>
+            t.source === 'dts'
+              ? <DtsTicketRow key={t.id} task={t} change={change} open={open} copy={copy} onOpenTransition={onOpenTransition}/>
+              : <WorkRow key={t.id} task={t} change={change} open={open} board={board} today={today}/>
+          )}
         </section>
       })}
     </div>:<div className="work-empty"><p>{q||filter?'没有匹配的事项':view==='watch'?'点击星标，关注需要跟进的事项。':'当前视图暂无事项'}</p>

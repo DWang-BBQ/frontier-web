@@ -1,4 +1,4 @@
-import { Activity, useEffect, useRef, useState } from 'react'
+import { Activity, useEffect, useMemo, useRef, useState } from 'react'
 import { Bell, BookOpen, Boxes, Check, ChevronRight, CircleDot, Milestone, FlaskConical, FolderGit2, GitBranch, House, LayoutDashboard, Menu, MessageCircle, PanelLeft, Plus, Search, SquarePlus, SquareTerminal, Workflow, X } from 'lucide-react'
 import { PROFILE_NAME, restoreTaskProfile, DOCS_LIST, INITIAL_PA_DATASETS, INITIAL_SKILLS, INITIAL_TASKS, WORKFLOW_STAGES, type PaDataset, type SkillItem, type WorkbenchTask } from './data'
 import { DocsModule, NewSkillModal, NewTaskModal, PaAnalyzerModule, SkillContractDrawer, SkillsModule, WorkflowModule } from './rf_sw_workbench'
@@ -26,6 +26,9 @@ import { useGraphify } from './graphify/api'
 import { DtList, DtPage } from './dt/DtPage'
 import { loadDtReports, type DtGateReport } from './dt/model'
 import { mergeDtsTasks, useDtsTickets } from './dts/api'
+import { DtsDetailDrawer } from './dts/DtsDetailDrawer'
+import { DtsTransitionWorkspace } from './dts/DtsTransitionWorkspace'
+import { getOfflineDtsTasks, OFFLINE_DTS_FIXTURE_IDS } from './dts/fixtures'
 import { FvtoolPage } from './fvtool/FvtoolPage'
 import { saveFile } from './reports'
 
@@ -62,7 +65,11 @@ function currentPage(): Page {
   if (v.startsWith('sdd/')) return 'sdd'
   if (v.startsWith('graphify/')) return 'graphify'
   if (v.startsWith('dt/')) return 'dt'
+  if (v.startsWith('dts/')) return 'dts'
   return Object.hasOwn(pages, v) ? v as Page : 'home'
+}
+function currentDtsTransition() {
+  return location.hash.match(/^#dts\/([A-Za-z0-9_-]{3,40})\/transition$/)?.[1] ?? ''
 }
 function currentReview() {
   return location.hash.match(/^#review\/(example|[a-f0-9]{32})$/)?.[1] ?? ''
@@ -87,12 +94,31 @@ export default function App() {
   const [sddId, setSddId] = useState(currentSdd)
   const [graphifyId, setGraphifyId] = useState(currentGraphify)
   const [dtId, setDtId] = useState(currentDt)
+  const [dtsTransitionId, setDtsTransitionId] = useState(currentDtsTransition)
   const [dtReports, setDtReports] = useState<DtGateReport[]>(loadDtReports)
   const [intent, setIntent] = useState({id:0, text:''})
   const [tasks, setTasks] = useState(seed.tasks)
+  const [dtsDraftFlags, setDtsDraftFlags] = useState<Record<string, boolean>>({})
+  const [offlinePersonal, setOfflinePersonal] = useState<Record<string, Partial<typeof seed.tasks[number]['personal']>>>({})
   const dts = useDtsTickets('myTodos', incoming => {
     setTasks(prev => mergeDtsTasks(prev, incoming, true))
   })
+  const allTasks = useMemo(() => {
+    const decorated = tasks.map(t => (
+      t.dtsMeta && Object.hasOwn(dtsDraftFlags, t.id)
+        ? { ...t, dtsMeta: { ...t.dtsMeta, hasDraft: dtsDraftFlags[t.id] } }
+        : t
+    ))
+    if (dts.online) return decorated
+    const offline = getOfflineDtsTasks().map(t => ({
+      ...t,
+      dtsMeta: t.dtsMeta && Object.hasOwn(dtsDraftFlags, t.id)
+        ? { ...t.dtsMeta, hasDraft: dtsDraftFlags[t.id] }
+        : t.dtsMeta,
+      personal: offlinePersonal[t.id] ? { ...t.personal, ...offlinePersonal[t.id] } : t.personal,
+    }))
+    return [...offline, ...decorated.filter(t => !OFFLINE_DTS_FIXTURE_IDS.has(t.id))]
+  }, [tasks, dts.online, dtsDraftFlags, offlinePersonal])
   const [skills, setSkills] = useState(seed.skills)
   const [runs, setRuns] = useState(seed.runs)
   const [datasets, setDatasets] = useState(seed.datasets)
@@ -121,7 +147,7 @@ export default function App() {
   const [toast, setToast] = useState('')
   const [quota, setQuota] = useState(false)
   const timeout = useRef<number | undefined>(undefined)
-  const activeTask = tasks.find(t => t.id === taskId)
+  const activeTask = allTasks.find(t => t.id === taskId)
   const skill = skills.find(s => s.id === skillId)
   const run = runs.find(r => r.id === runId)
   const count = runs.filter(r => r.phase === 'running').length
@@ -164,6 +190,7 @@ export default function App() {
       setSddId(currentSdd())
       setGraphifyId(currentGraphify())
       setDtId(currentDt())
+      setDtsTransitionId(currentDtsTransition())
       setFirStudio(location.hash === '#fir/studio')
       setPage(currentPage()); setInitialTask(''); setPreset(undefined); setTaps(undefined)
       close(); window.scrollTo(0,0)
@@ -197,6 +224,7 @@ export default function App() {
     setSddId('')
     setGraphifyId('')
     setDtId('')
+    setDtsTransitionId('')
     setFirStudio(false)
     setInitialTask(item); setPreset(source); setTaps(requestedTaps)
     if (p==='pa' && item) setPa(tasks.find(t=>t.id===item)?.linkedPaId ?? pa)
@@ -208,7 +236,20 @@ export default function App() {
     close()
     editTask(mode)
     setTaskId(id)
-    if(tasks.find(t=>t.id===id)?.personal.unread) change(id,{unread:false})
+    if(allTasks.find(t=>t.id===id)?.personal.unread) change(id,{unread:false})
+  }
+  function openDtsTransition(id: string) {
+    close()
+    setPage('dts')
+    setDtsTransitionId(id)
+    const hash = '#dts/' + id + '/transition'
+    if (location.hash !== hash) history.pushState(null, '', hash)
+    window.scrollTo(0, 0)
+  }
+  function leaveDtsTransition() {
+    setDtsTransitionId('')
+    if (location.hash !== '#dts') history.pushState(null, '', '#dts')
+    setPage('dts')
   }
   useEffect(()=>{
     if(taskId || !returnFocus.current) return
@@ -226,6 +267,10 @@ export default function App() {
   function showDoc(id:string) { setDoc(id); setTag('全部'); go('docs') }
   const change:Change = (id, personal) => {
     const eventTime=personal.phase!==undefined ? {changed:Date.now()} : {}
+    if (!dts.online && OFFLINE_DTS_FIXTURE_IDS.has(id)) {
+      setOfflinePersonal(prev => ({ ...prev, [id]: { ...prev[id], ...personal, ...eventTime } }))
+      return
+    }
     setTasks(prev=>prev.map(t=>t.id===id ? {...t,personal:{...t.personal,...personal,...eventTime}} : t))
   }
   function toggleSkill(id:string) { setSkills(prev => prev.map(s => s.id === id ? {...s, enabled:!s.enabled} : s)) }
@@ -274,7 +319,7 @@ export default function App() {
     ...(['chat','workflow'] as const).map(k => ({title:pages[k][0] + ' · ' + (k==='chat'?'Chat':'Workflow'), action:()=>go(k)})),
     ...(['version-plan','dts'] as const).map(k=>({title:pages[k][0],action:()=>go(k)})),
     ...tools.map(k => ({title:workflows[k] + (k==='graphify' ? ' · 代码架构' : ''),action:()=>go(k)})),
-    ...tasks.map(t => ({title:t.id + ' · ' + t.title, action:()=>openTask(t.id)})),
+    ...allTasks.map(t => ({title:t.id + ' · ' + t.title, action:()=>openTask(t.id)})),
     ...runs.map(r => ({title:r.id + ' · ' + r.title, action:()=>openRun(r.id)})),
     ...skills.map(s => ({title:s.name, action:()=>openSkill(s.id)})),
     ...DOCS_LIST.map(d => ({title:d.title, action:()=>showDoc(d.id)})),
@@ -289,7 +334,7 @@ export default function App() {
         <small>{section}</small>
         {items.map(p => {
           const [label,Icon] = pages[p]
-          const personal = p==='version-plan' || p==='dts' ? tasks.filter(t=>mine(t) && t.type===(p==='dts'?'ISS':'REQ')) : []
+          const personal = p==='version-plan' || p==='dts' ? allTasks.filter(t=>mine(t) && t.type===(p==='dts'?'ISS':'REQ')) : []
           return <button key={p} title={label} aria-label={label} aria-current={page === p ? 'page' : undefined} onClick={() => go(p)}>
             <Icon size={18}/><span>{label}</span>{personal.length>0 && <b data-unread={personal.some(t=>t.personal.unread)}>{personal.length}</b>}{p === 'runs' && count + reviews.running + sdd.running + graphify.running > 0 && <b>{count + reviews.running + sdd.running + graphify.running}</b>}
           </button>
@@ -351,8 +396,22 @@ export default function App() {
         {(page === 'cp' || page === 'logs') &&
           <AnalysisPage key={page + initialTask + preset?.id} kind={page} runs={runs} taskId={initialTask} preset={preset}
             env={env} start={start} open={openRun} visit={go}/>}
-        {workType && <TasksModule key={workType} type={workType} tasks={tasks.filter(t=>t.type===workType)}
-          summary={summary} change={change} open={openTask} create={()=>setPopup('task')}
+        {page === 'dts' && dtsTransitionId ? (
+          <DtsTransitionWorkspace
+            key={dtsTransitionId}
+            dtsNo={dtsTransitionId}
+            copy={copy}
+            notify={notify}
+            onBack={leaveDtsTransition}
+            onAfterSaveDraft={id => setDtsDraftFlags(prev => ({ ...prev, [id]: true }))}
+            onAfterExecute={id => {
+              setDtsDraftFlags(prev => ({ ...prev, [id]: false }))
+              void dts.refresh()
+            }}
+          />
+        ) : workType && <TasksModule key={workType} type={workType} tasks={allTasks.filter(t=>t.type===workType)}
+          summary={summary} change={change} open={openTask} create={()=>setPopup('task')} copy={copy}
+          onOpenTransition={openDtsTransition}
           dtsStatus={workType === 'ISS' ? { online: dts.online, loading: dts.loading, error: dts.error, onRefresh: dts.refresh } : undefined}/>}
         {page === 'pa' && <><div className="wb-title"><h1>PA 曲线分析</h1><span className="demo-mark">模拟诊断</span></div>
           {initialTask && <div className="panel-note">本次诊断将关联 {initialTask}<button className="wb-link" onClick={()=>setInitialTask('')}>取消指定</button></div>}
@@ -368,18 +427,30 @@ export default function App() {
     {popup === 'picker' && <Picker select={choose} close={close}/>}
     {popup === 'task' && <NewTaskModal initialType={workType} nextIds={{REQ:nextId('REQ'),ISS:nextId('ISS')}} stages={WORKFLOW_STAGES} paDatasets={datasets} onClose={close} onCreate={t=>{setTasks([track(t),...tasks]);openTask(t.id)}}/>}
     {popup === 'skill' && <NewSkillModal stages={WORKFLOW_STAGES} onClose={close} onCreate={s=>{setSkills([s,...skills]);openSkill(s.id)}}/>}
-    {activeTask && <TaskDetail task={activeTask} key={activeTask.id} tasks={tasks} initial={editing}
-      skills={skills.filter(s=>s.enabled)} dataset={datasets.find(d=>d.id===activeTask.linkedPaId)}
-      runs={runs.filter(r=>r.taskId===taskId || r.issueId===taskId)} openRun={openRun} start={startSkill} remote={env==='linux'}
-      links={[
-        ...(sdd.data?.runs??[]).filter(r=>r.task_id===taskId).map(r=>({href:'#sdd/'+r.id,title:'SDD · '+r.title})),
-        ...(reviews.data?.runs??[]).filter(r=>r.task===taskId).map(r=>({href:'#review/'+r.id,title:'MR !'+r.iid+' · '+r.title})),
-        ...dtReports.filter(r=>r.task_id===taskId).map(r=>({href:'#dt/'+r.id,title:'DT · '+r.title})),
-        ...(graphify.data?.runs??[]).filter(r=>r.task_id===taskId).map(r=>({href:'#graphify/'+r.id,title:'Graphify · '+r.project})),
-      ]}
-      close={close} change={change} open={openTask} copy={copy} launch={kind=>go(kind,taskId)}
-      relate={(other,link)=>setTasks(prev=>relate(prev,taskId,other,link))}
-      save={(mode,text,status)=>setTasks(prev=>prev.map(t=>t.id===taskId?record(t,mode,text,status):t))}/>}
+    {activeTask && (activeTask.source === 'dts' ? (
+      <DtsDetailDrawer
+        key={activeTask.id}
+        task={activeTask}
+        close={close}
+        copy={copy}
+        change={change}
+        onOpenTransition={openDtsTransition}
+        onUpdateDraftFlag={(id, hasDraft) => setDtsDraftFlags(prev => (prev[id] === hasDraft ? prev : { ...prev, [id]: hasDraft }))}
+      />
+    ) : (
+      <TaskDetail task={activeTask} key={activeTask.id} tasks={tasks} initial={editing}
+        skills={skills.filter(s=>s.enabled)} dataset={datasets.find(d=>d.id===activeTask.linkedPaId)}
+        runs={runs.filter(r=>r.taskId===taskId || r.issueId===taskId)} openRun={openRun} start={startSkill} remote={env==='linux'}
+        links={[
+          ...(sdd.data?.runs??[]).filter(r=>r.task_id===taskId).map(r=>({href:'#sdd/'+r.id,title:'SDD · '+r.title})),
+          ...(reviews.data?.runs??[]).filter(r=>r.task===taskId).map(r=>({href:'#review/'+r.id,title:'MR !'+r.iid+' · '+r.title})),
+          ...dtReports.filter(r=>r.task_id===taskId).map(r=>({href:'#dt/'+r.id,title:'DT · '+r.title})),
+          ...(graphify.data?.runs??[]).filter(r=>r.task_id===taskId).map(r=>({href:'#graphify/'+r.id,title:'Graphify · '+r.project})),
+        ]}
+        close={close} change={change} open={openTask} copy={copy} launch={kind=>go(kind,taskId)}
+        relate={(other,link)=>setTasks(prev=>relate(prev,taskId,other,link))}
+        save={(mode,text,status)=>setTasks(prev=>prev.map(t=>t.id===taskId?record(t,mode,text,status):t))}/>
+    ))}
     {skill && <SkillContractDrawer skill={skill} onClose={close} onToggleEnabled={()=>toggleSkill(skillId)} onToggleRule={id=>setSkills(skills.map(s=>s.id===skillId ? {...s,rules:s.rules.map(r=>r.id===id ? {...r,enabled:!r.enabled}:r)}:s))} onCopy={copy}/>}
     {run && <RunDetail key={run.id} run={run} close={close} task={tasks.find(t=>t.id===run.taskId)}
       action={a=>setRuns(prev=>prev.map(r=>r.id===run.id ? decide(r,a,Date.now()):r))}

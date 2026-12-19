@@ -18,6 +18,7 @@
   },
   "dts": {
     "url": "https://mcp-gateway.example.com/mcp/dts",
+    "file_base_url": "https://dts-files.example.com",
     "token": "",
     "cookie": ""
   }

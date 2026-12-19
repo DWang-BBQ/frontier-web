@@ -1,31 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PROFILE_NAME, type TaskStatus } from '../data.ts'
 import { DTS_SAMPLE_IDS, track, type Tracked } from '../tracking.ts'
+import {
+  getOfflineDtsDetail,
+  getOfflineDtsTransitionConfig,
+  isOfflineDtsFixtureId,
+  OFFLINE_DTS_FIXTURE_IDS,
+  saveDemoDraft,
+} from './fixtures.ts'
+import type {
+  DtsTicket,
+  DtsTicketDetail,
+  DtsTicketsResponse,
+  DtsTransitionConfig,
+} from './types.ts'
 
+export type { DtsTicket, DtsTicketsResponse }
+
+export const dtsBaseApi = '/api/dts'
 export const dtsApi = '/api/dts/tickets'
 export const portable = typeof location !== 'undefined' && location.protocol === 'file:'
-
-export interface DtsTicket {
-  id: string
-  title: string
-  status: string
-  statusName: string
-  flowState: string
-  flowStateName: string
-  severity: string
-  severityName: string
-  product: string
-  version: string
-  url: string
-}
-
-export interface DtsTicketsResponse {
-  tickets: DtsTicket[]
-  total: number
-  page: number
-  pageSize: number
-  filter: string
-}
 
 export function mapDtsStatus(ticket: DtsTicket): TaskStatus {
   if (ticket.flowState === 'FS99' || ticket.flowState === 'FS01') return '已闭环'
@@ -59,13 +53,27 @@ export function dtsTicketToTask(ticket: DtsTicket): Tracked {
     targetMetrics: [],
     reviewSnippet: null,
     timeline: [{
-      time: '',
+      time: ticket.createdAt || '',
       author: 'DTS',
       tag: ticket.statusName || ticket.status,
       content: ticket.title || ticket.id,
     }],
     remoteUrl: ticket.url,
     source: 'dts',
+    dtsMeta: {
+      dtsBizNo: ticket.id,
+      statusCode: ticket.status,
+      statusName: ticket.statusName,
+      flowState: ticket.flowState,
+      flowStateName: ticket.flowStateName,
+      severityCode: ticket.severity,
+      severityName: ticket.severityName,
+      product: ticket.product,
+      version: ticket.version,
+      handler: ticket.handler,
+      creator: ticket.creator,
+      createdAt: ticket.createdAt,
+    },
   }, {
     severity: ticket.severityName || ticket.severity || '一般',
     version: ticket.version || ticket.product || '',
@@ -83,6 +91,10 @@ export function mergeDtsTasks(prev: Tracked[], incoming: Tracked[], online: bool
     const localEntries = existing.timeline.filter(entry => entry.author !== 'DTS')
     return {
       ...remote,
+      dtsMeta: remote.dtsMeta ? {
+        ...remote.dtsMeta,
+        hasDraft: existing.dtsMeta?.hasDraft ?? remote.dtsMeta.hasDraft,
+      } : existing.dtsMeta,
       personal: {
         ...remote.personal,
         ...existing.personal,
@@ -94,9 +106,97 @@ export function mergeDtsTasks(prev: Tracked[], incoming: Tracked[], online: bool
   })
   const incomingIds = new Set(mergedIncoming.map(t => t.id))
   const withoutRemote = prev.filter(
-    t => t.source !== 'dts' && !DTS_SAMPLE_IDS.has(t.id) && !incomingIds.has(t.id),
+    t => t.source !== 'dts' && !DTS_SAMPLE_IDS.has(t.id) && !OFFLINE_DTS_FIXTURE_IDS.has(t.id) && !incomingIds.has(t.id),
   )
   return [...mergedIncoming, ...withoutRemote]
+}
+
+export async function dtsRequest<T>(path: string, body?: object): Promise<T> {
+  let response
+  try {
+    response = await fetch(dtsBaseApi + path, body ? {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', 'X-Frontier': 'dts' },
+      cache: 'no-store',
+    } : { cache: 'no-store' })
+  } catch {
+    throw new Error('本地 DTS 服务连接中断，请确认 bridge.service 已启动。')
+  }
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('未连接本地 DTS 服务。')
+  }
+  const result = await response.json()
+  if (!response.ok) {
+    throw new Error(typeof result.detail === 'string' ? result.detail : 'DTS 请求失败。')
+  }
+  return result
+}
+
+export async function fetchDtsDetail(dtsNo: string): Promise<{ detail: DtsTicketDetail; isDemo: boolean }> {
+  if (!portable) {
+    try {
+      const detail = await dtsRequest<DtsTicketDetail>(`/tickets/${encodeURIComponent(dtsNo)}/related-info`)
+      return { detail, isDemo: false }
+    } catch (err) {
+      if (isOfflineDtsFixtureId(dtsNo)) {
+        const offline = getOfflineDtsDetail(dtsNo)
+        if (offline) return { detail: offline, isDemo: true }
+      }
+      throw err
+    }
+  }
+  const offline = getOfflineDtsDetail(dtsNo)
+  if (offline) return { detail: offline, isDemo: true }
+  throw new Error('离线模式下找不到该 DTS 样例详情。')
+}
+
+export async function fetchDtsTransitionConfig(dtsNo: string): Promise<DtsTransitionConfig> {
+  if (!portable) {
+    try {
+      return await dtsRequest<DtsTransitionConfig>(`/tickets/${encodeURIComponent(dtsNo)}/transition-config`)
+    } catch (err) {
+      if (isOfflineDtsFixtureId(dtsNo)) {
+        const offline = getOfflineDtsTransitionConfig(dtsNo)
+        if (offline) return offline
+      }
+      throw err
+    }
+  }
+  const offline = getOfflineDtsTransitionConfig(dtsNo)
+  if (offline) return offline
+  throw new Error('离线模式下找不到该 DTS 走单配置。')
+}
+
+export async function saveDtsDraft(
+  dtsNo: string,
+  payload: { eventNo: string; targetNodeNo: string; dtsInfo: Record<string, unknown> },
+  options: { isDemo?: boolean; handler?: string } = {},
+) {
+  if (options.isDemo && isOfflineDtsFixtureId(dtsNo)) {
+    const saved = saveDemoDraft(dtsNo, payload.eventNo, payload.dtsInfo, options.handler || PROFILE_NAME)
+    return { id: dtsNo, saved: true, draft: saved, isDemo: true }
+  }
+  const result = await dtsRequest<{ id: string; saved: boolean; result: unknown }>(
+    `/tickets/${encodeURIComponent(dtsNo)}/draft`,
+    payload,
+  )
+  return { ...result, isDemo: false }
+}
+
+export async function executeDtsTicket(
+  dtsNo: string,
+  payload: { eventNo: string; expectedNodeNo: string; targetNodeNo: string; dtsInfo: Record<string, unknown> },
+  options: { isDemo?: boolean } = {},
+) {
+  if (options.isDemo && isOfflineDtsFixtureId(dtsNo)) {
+    return { id: dtsNo, executed: true, isDemo: true }
+  }
+  const result = await dtsRequest<{ id: string; executed: boolean; result: unknown }>(
+    `/tickets/${encodeURIComponent(dtsNo)}/execute`,
+    payload,
+  )
+  return { ...result, isDemo: false }
 }
 
 export function useDtsTickets(filter = 'myTodos', onSync?: (tasks: Tracked[]) => void) {

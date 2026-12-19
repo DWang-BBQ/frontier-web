@@ -1,3 +1,5 @@
+import type { DtsMeta } from './dts/types.ts'
+
 export const PROFILE_NAME = 'kuro';
 
 export type TaskStatus = '待分诊' | '进行中' | '待验证' | '已闭环';
@@ -100,6 +102,7 @@ export interface WorkbenchTask {
   timeline: TimelineEntry[];
   remoteUrl?: string;
   source?: 'local' | 'dts';
+  dtsMeta?: DtsMeta;
 }
 
 // Restore only the previous demo identity. Keep colleagues, agents and free text intact.
