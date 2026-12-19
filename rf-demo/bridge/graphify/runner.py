@@ -17,10 +17,20 @@ MAX_HTML_BYTES = 24 * 1024 * 1024
 def detect_cli():
     """Detect locally installed graphify CLI (from graphifyy package)."""
     try:
-        cmd = runner.tool("graphify")
-        return {"available": True, "command": cmd, "label": "graphify CLI"}
+        return {"available": True, "command": runner.tool("graphify"), "label": "graphify CLI"}
     except ValueError:
-        return {"available": False, "command": None, "label": ""}
+        pass
+    local = local_tool_path("graphify")
+    if local:
+        return {"available": True, "command": [str(local)], "label": "graphify CLI"}
+    return {"available": False, "command": None, "label": ""}
+
+
+def local_tool_path(name):
+    """Find uv-installed tools when the service was started without ~/.local/bin in PATH."""
+    folder = Path.home() / ".local" / "bin"
+    candidate = folder / (name + (".exe" if os.name == "nt" else ""))
+    return candidate if candidate.is_file() else None
 
 
 def resolve_target(repo_path, subpath=""):

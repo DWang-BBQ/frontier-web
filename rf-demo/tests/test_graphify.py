@@ -10,6 +10,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from bridge import runner
+from bridge.graphify import runner as graphify_runner
 from bridge.graphify import service as graphify_service
 from bridge.service import create_app
 
@@ -96,6 +97,8 @@ class GraphifyBridgeTest(unittest.TestCase):
             return real_tool(name)
 
         scope.enter_context(patch.object(runner, "tool", side_effect=patched_tool))
+        # Keep host-installed uv tools out of offline tests; the fallback has its own test.
+        scope.enter_context(patch.object(graphify_runner, "local_tool_path", return_value=None))
         self.config = {"host": "codehub.example.com", "projects": {PROJECT: {"repo_path": str(self.repo)}}}
         self.app = create_app(self.root / ".review", self.config, sdd_home=self.root / ".sdd", graphify_home=self.root / ".graphify")
         self.client = scope.enter_context(TestClient(self.app, base_url="http://127.0.0.1:8765"))
@@ -203,6 +206,15 @@ class GraphifyBridgeTest(unittest.TestCase):
         self.wait()
         d3 = self.client.get(f"{API}/{uid3}").json()
         self.assertEqual(d3["engine"], "graphify-cli")
+
+    def test_detects_uv_local_bin_cli_when_service_path_is_incomplete(self):
+        candidate = self.root / "graphify.exe" if sys.platform == "win32" else self.root / "graphify"
+        candidate.write_text("#!/bin/sh\n", encoding="utf-8")
+        with patch.object(graphify_runner, "local_tool_path", return_value=candidate):
+            self.assertTrue(self.client.get(API).json()["cli"])
+            info = graphify_runner.detect_cli()
+            self.assertTrue(info["available"])
+            self.assertEqual(info["command"], [str(candidate)])
 
     def test_restart_marks_interrupted_graphify_run_failed(self):
         store = graphify_service.GraphifyStore(self.root / ".graphify-restart", self.config)

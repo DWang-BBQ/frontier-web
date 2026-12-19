@@ -98,6 +98,8 @@ export interface WorkbenchTask {
   targetMetrics: TargetMetric[];
   reviewSnippet: ReviewSnippet | null;
   timeline: TimelineEntry[];
+  remoteUrl?: string;
+  source?: 'local' | 'dts';
 }
 
 // Restore only the previous demo identity. Keep colleagues, agents and free text intact.

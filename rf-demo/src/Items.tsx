@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownUp, Bell, CalendarDays, ChevronDown, Columns3, Download, Filter, List, MessageCirclePlus, Plus, Search, X } from 'lucide-react'
+import { ArrowDownUp, Bell, CalendarDays, ChevronDown, Columns3, Download, Filter, List, MessageCirclePlus, Plus, RefreshCw, Search, X } from 'lucide-react'
 import type { TaskType } from './data'
 import { compare, day, finished, group, groupsFor, latest, overdue, shortDate, stage, views, type Change, type Mode, type Sort, type Tracked, type View } from './tracking'
 import { MarkButton, Priority, Roadmap, Status, WorkMark } from './WorkControls'
@@ -9,11 +9,18 @@ export interface WorkActions {
   change: Change
   open: (id:string, mode?:Mode)=>void
 }
+interface DtsSyncStatus {
+  online: boolean
+  loading: boolean
+  error: string
+  onRefresh: () => void
+}
 interface Props extends WorkActions {
   type:TaskType
   tasks:Tracked[]
   summary:(tasks:Tracked[])=>void
   create:()=>void
+  dtsStatus?:DtsSyncStatus
 }
 
 function WorkRow({task:t,change,open,board,today}:{task:Tracked;board:boolean;today:string} & WorkActions) {
@@ -48,7 +55,7 @@ function WorkRow({task:t,change,open,board,today}:{task:Tracked;board:boolean;to
 
 const sortNames={priority:'优先级', due:'截止日期', recent:'最近更新'}
 
-export function TasksModule({type,tasks,change,open,summary,create}:Props) {
+export function TasksModule({type,tasks,change,open,summary,create,dtsStatus}:Props) {
   const plan=type==='REQ'
   const [view,setView]=useState<View>('mine')
   const [board,setBoard]=useState(false)
@@ -101,7 +108,13 @@ export function TasksModule({type,tasks,change,open,summary,create}:Props) {
     <header className="work-heading">
       <div><h1>{plan?'Version Plan':'DTS'}<span>.</span></h1><WorkMark plan={plan}/></div>
       <div className="work-heading-actions">
-        <small>本地示例</small>
+        {!plan && dtsStatus ? <>
+          <small title={dtsStatus.online ? '已连接本地 DTS MCP 服务' : dtsStatus.error || '当前显示本地示例数据'}>
+            {dtsStatus.online ? 'DTS 已同步' : dtsStatus.loading ? '正在同步 DTS…' : '离线示例'}
+          </small>
+          <button className="work-icon" aria-label="刷新 DTS 问题单" title={dtsStatus.error || '刷新 DTS 问题单'}
+            disabled={dtsStatus.loading} onClick={dtsStatus.onRefresh}><RefreshCw size={15}/></button>
+        </> : <small>本地示例</small>}
         <button className="work-icon" aria-label="导出当前列表" title="导出当前列表" disabled={!matches.length}
           onClick={()=>summary(groups.flatMap(g=>g.items))}><Download size={16}/></button>
         <button className="work-primary" onClick={create}><Plus size={17}/>{plan?'新建 PR':'新建 DTS'}</button>

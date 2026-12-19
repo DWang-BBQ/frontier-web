@@ -25,6 +25,7 @@ import { GraphifyList, GraphifyPage } from './graphify/GraphifyPage'
 import { useGraphify } from './graphify/api'
 import { DtList, DtPage } from './dt/DtPage'
 import { loadDtReports, type DtGateReport } from './dt/model'
+import { mergeDtsTasks, useDtsTickets } from './dts/api'
 import { FvtoolPage } from './fvtool/FvtoolPage'
 import { saveFile } from './reports'
 
@@ -89,6 +90,9 @@ export default function App() {
   const [dtReports, setDtReports] = useState<DtGateReport[]>(loadDtReports)
   const [intent, setIntent] = useState({id:0, text:''})
   const [tasks, setTasks] = useState(seed.tasks)
+  const dts = useDtsTickets('myTodos', incoming => {
+    setTasks(prev => mergeDtsTasks(prev, incoming, true))
+  })
   const [skills, setSkills] = useState(seed.skills)
   const [runs, setRuns] = useState(seed.runs)
   const [datasets, setDatasets] = useState(seed.datasets)
@@ -333,7 +337,7 @@ export default function App() {
         {page==='review'&&<ReviewPage key={reviewId+initialTask} id={reviewId} service={reviews} tasks={tasks} initial={initialTask} copy={copy}/>}
         {page==='sdd'&&<SddPage key={sddId+initialTask} id={sddId} service={sdd} tasks={tasks} initial={initialTask} copy={copy}/>}
         {page==='graphify'&&<GraphifyPage key={graphifyId+initialTask} id={graphifyId} service={graphify} tasks={tasks} initial={initialTask} copy={copy} visit={go}/>}
-        {page==='dt'&&<DtPage key={dtId+initialTask} id={dtId} tasks={tasks} initial={initialTask} copy={copy} visit={go} reports={dtReports} onSaveReports={setDtReports}/>}
+        {page==='dt'&&<DtPage key={initialTask} id={dtId} tasks={tasks} initial={initialTask} copy={copy} visit={go} reports={dtReports} onSaveReports={setDtReports}/>}
         {page === 'fir' &&
           <FvtoolPage studio={firStudio} initialTaps={taps} copy={copy} notify={notify}
             onNavigate={studio => {
@@ -348,7 +352,8 @@ export default function App() {
           <AnalysisPage key={page + initialTask + preset?.id} kind={page} runs={runs} taskId={initialTask} preset={preset}
             env={env} start={start} open={openRun} visit={go}/>}
         {workType && <TasksModule key={workType} type={workType} tasks={tasks.filter(t=>t.type===workType)}
-          summary={summary} change={change} open={openTask} create={()=>setPopup('task')}/>}
+          summary={summary} change={change} open={openTask} create={()=>setPopup('task')}
+          dtsStatus={workType === 'ISS' ? { online: dts.online, loading: dts.loading, error: dts.error, onRefresh: dts.refresh } : undefined}/>}
         {page === 'pa' && <><div className="wb-title"><h1>PA 曲线分析</h1><span className="demo-mark">模拟诊断</span></div>
           {initialTask && <div className="panel-note">本次诊断将关联 {initialTask}<button className="wb-link" onClick={()=>setInitialTask('')}>取消指定</button></div>}
           <PaAnalyzerModule datasets={datasets} setDatasets={setDatasets} selectedId={pa} setSelectedId={setPa} onShowToast={notify} onOpenLinkedTask={openTask}

@@ -18,6 +18,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import reports, runner
+from .dt import service as dt_service
+from .dts import service as dts_service
 from .fvtool import service as fvtool_service
 from .graphify import service as graphify_service
 from .sdd import service as sdd_service
@@ -204,7 +206,7 @@ class Reviews:
             self.discussing.discard(key)
 
 
-def create_app(home=ROOT / ".review", config=None, sdd_home=None, graphify_home=None, fvtool_home=None):
+def create_app(home=ROOT / ".review", config=None, sdd_home=None, graphify_home=None, dt_home=None, fvtool_home=None):
     @asynccontextmanager
     async def lifespan(app):
         path = ROOT / "review.local.json"
@@ -212,20 +214,24 @@ def create_app(home=ROOT / ".review", config=None, sdd_home=None, graphify_home=
         app.state.store = store = Reviews(home, local)
         sdd_dir = Path(sdd_home) if sdd_home is not None else (ROOT / ".sdd" if Path(home) == ROOT / ".review" else Path(home).parent / ".sdd")
         gf_dir = Path(graphify_home) if graphify_home is not None else (ROOT / ".graphify" if Path(home) == ROOT / ".review" else Path(home).parent / ".graphify")
+        dt_dir = Path(dt_home) if dt_home is not None else (ROOT / ".dt" if Path(home) == ROOT / ".review" else Path(home).parent / ".dt")
         fv_dir = Path(fvtool_home) if fvtool_home is not None else (ROOT / ".fvtool" if Path(home) == ROOT / ".review" else Path(home).parent / ".fvtool")
         app.state.sdd = sdd_store = sdd_service.SddStore(sdd_dir, local)
         app.state.graphify = gf_store = graphify_service.GraphifyStore(gf_dir, local)
+        app.state.dt = dt_store = dt_service.DtStore(dt_dir, local)
+        app.state.dts = dts_service.DtsMcpClient(local)
         app.state.fvtool = fv_store = fvtool_service.FvtoolStore(fv_dir)
         try:
             yield
         finally:
-            jobs = [*store.jobs.values(), *sdd_store.jobs.values(), *gf_store.jobs.values()]
+            jobs = [*store.jobs.values(), *sdd_store.jobs.values(), *gf_store.jobs.values(), *dt_store.jobs.values()]
             for job in jobs:
                 job.cancel()
             await asyncio.gather(*jobs, return_exceptions=True)
             store.db.close()
             sdd_store.db.close()
             gf_store.db.close()
+            dt_store.close()
             fv_store.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -237,7 +243,7 @@ def create_app(home=ROOT / ".review", config=None, sdd_home=None, graphify_home=
         if (not re.fullmatch(r"(127\.0\.0\.1|localhost)(:\d+)?", host)
                 or origin and origin != "http://" + host
                 or request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")
-                or request.method == "POST" and request.headers.get("x-frontier") not in ("review", "sdd", "graphify", "fvtool")):
+                or request.method == "POST" and request.headers.get("x-frontier") not in ("review", "sdd", "graphify", "dt", "fvtool")):
             return JSONResponse({"detail": "仅允许本机工作台访问。"}, status_code=403)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
@@ -304,6 +310,8 @@ def create_app(home=ROOT / ".review", config=None, sdd_home=None, graphify_home=
 
     app.include_router(sdd_service.router())
     app.include_router(graphify_service.router())
+    app.include_router(dt_service.router())
+    app.include_router(dts_service.router())
     app.include_router(fvtool_service.router())
 
     if (ROOT / "dist").exists():

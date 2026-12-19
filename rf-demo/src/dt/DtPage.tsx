@@ -1,17 +1,18 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, ChevronRight, CircleAlert, CircleCheck,
-  Copy, Cpu, Download, GitBranch, Hash, Layers, SlidersHorizontal, RotateCcw, Search, ShieldAlert, ShieldCheck, Terminal,
+  Copy, Download, FolderGit2, GitBranch, Hash, LoaderCircle, RotateCcw, Search, ShieldAlert, ShieldCheck, Square, Terminal,
 } from 'lucide-react'
 import type { WorkbenchTask } from '../data'
 import { saveFile } from '../reports'
 import { LaunchComposer } from '../ComposerFrame'
 import { DtGateTrace } from './DtGateTrace'
+import { useDt, type DtRunSummary } from './api'
 import {
-  CHIP_TARGETS, KIND_LABELS, STATUS_LABELS, SUITE_LABELS, VERDICT_LABELS,
-  buildSimulatedReport, evaluateGate, loadDtReports, renderDtMarkdown, reproCommand,
+  KIND_LABELS, STATUS_LABELS, SUITE_LABELS, VERDICT_LABELS,
+  evaluateGate, loadDtReports, renderDtMarkdown, reproCommand,
   sampleBlockedDt, samplePassedDt, saveDtReports,
-  type DtCaseResult, type DtChipTarget, type DtGateReport, type DtSuite,
+  type DtCaseResult, type DtGateReport,
 } from './model'
 import '../development.css'
 import './dt.css'
@@ -32,7 +33,7 @@ export function DtList({ reports, center = false }: { reports: DtGateReport[]; c
         <code>{r.task_id || r.id}</code>
         <span>
           {r.title}
-          <small>{r.branch} · {r.chips.join(' / ')} · 分支覆盖 {stats.branchPct}%</small>
+          <small>{r.branch} · {r.chips.join(' / ')} · {r.coverage.length ? `分支覆盖 ${stats.branchPct}%` : '覆盖率未采集'}</small>
         </span>
         <span data-verdict={r.verdict}>
           {VERDICT_LABELS[r.verdict]} · {stats.passed}/{stats.total}
@@ -47,34 +48,41 @@ export function DtList({ reports, center = false }: { reports: DtGateReport[]; c
 interface StartProps {
   tasks: WorkbenchTask[]
   initial: string
+  projects: Record<string, { available: boolean; host: string }>
+  project: string
+  onSelectProject: (next: string) => void
+  online: boolean
+  loading: boolean
   reports: DtGateReport[]
-  onLaunch: (report: DtGateReport) => void
+  activeRuns: DtRunSummary[]
+  onLaunch: (input: { project: string; branch: string; task_id: string }) => Promise<void>
+  launching: boolean
+  launchError: string
 }
 
-function StartDt({ tasks, initial, reports, onLaunch }: StartProps) {
+function StartDt({
+  tasks, initial, projects, project, onSelectProject, online, loading,
+  reports, activeRuns, onLaunch, launching, launchError,
+}: StartProps) {
   const [ticket, setTicket] = useState(initial || tasks[2]?.id || '')
-  const [suite, setSuite] = useState<DtSuite>('full')
-  const [chipTarget, setChipTarget] = useState<DtChipTarget>('all')
   const [branch, setBranch] = useState(() => initial === 'ISS-048' || (!initial && tasks[2]?.id === 'ISS-048') ? 'fix/dpd-timeout' : 'feature/rf-dt-gate')
-  const [outcome, setOutcome] = useState('auto')
 
   const selectedTask = tasks.find(t => t.id === ticket)
-  const autoLabel = !selectedTask ? '自动判断' : selectedTask.type === 'ISS' ? '跟随 DTS' : '跟随 PR'
+  const projectEntries = Object.entries(projects)
+  const selectedRemote = project ? projects[project] : undefined
+  const canLaunch = Boolean(branch.trim() && !launching && selectedRemote?.available)
 
-  function submit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault()
-    if (!branch.trim()) return
-    const id = 'dt-' + Date.now().toString(36)
-    const report = buildSimulatedReport({
-      id,
-      branch: branch.trim(),
-      suite,
-      chipTarget,
-      task: selectedTask,
-      simulateFail: outcome === 'auto' ? undefined : outcome === 'block',
-    })
-    onLaunch(report)
+    if (!branch.trim() || launching) return
+    await onLaunch({ project, branch: branch.trim(), task_id: selectedTask?.id || '' })
   }
+
+  const hintText = !online && !loading
+    ? '未连接本地 bridge 服务，请先启动 python -m bridge.service（可先查看下方示例门禁报告）。'
+    : !selectedRemote?.available
+      ? '当前 review.local.json 尚未配置远端 Linux DT 环境（dt.<project>），可先查看下方示例门禁报告。'
+      : `DT 将在远端 Linux（${selectedRemote.host}）clean build 并执行 taihang_test。`
 
   return <div className="dt rf-launch-page">
     <header className="workflow-lead">
@@ -86,28 +94,20 @@ function StartDt({ tasks, initial, reports, onLaunch }: StartProps) {
     </header>
 
     <form onSubmit={submit} className="rf-launch">
-      <LaunchComposer icon={<GitBranch size={18}/>} action="模拟执行" disabled={!branch.trim()}>
+      <LaunchComposer icon={<GitBranch size={18}/>} action={launching ? '执行中…' : '执行 DT'} disabled={!canLaunch}>
         <input type="text" aria-label="测试分支或提交" value={branch}
           onChange={e => setBranch(e.target.value)}
           placeholder="输入待检分支或提交，如 fix/dpd-timeout"/>
       </LaunchComposer>
+      {launchError && <p className="dt-hint bad-text">{launchError}</p>}
       <div className="rf-launch-tools">
         <label className="rf-option">
-          <Layers size={15}/>{SUITE_LABELS[suite]}
+          <FolderGit2 size={15}/>{project || '未配置 DT 项目'}
           <ChevronDown size={13}/>
-          <select aria-label="DT 套件范围" value={suite} onChange={e => setSuite(e.target.value as DtSuite)}>
-            {(Object.keys(SUITE_LABELS) as DtSuite[]).map(k =>
-              <option key={k} value={k}>{SUITE_LABELS[k]}</option>)}
-          </select>
-        </label>
-
-        <label className="rf-option">
-          <Cpu size={15}/>
-          {CHIP_TARGETS[chipTarget].label}
-          <ChevronDown size={13}/>
-          <select aria-label="目标芯片平台" value={chipTarget} onChange={e => setChipTarget(e.target.value as DtChipTarget)}>
-            {(Object.keys(CHIP_TARGETS) as DtChipTarget[]).map(k =>
-              <option key={k} value={k}>{CHIP_TARGETS[k].label}</option>)}
+          <select aria-label="DT 项目" value={project} onChange={e => onSelectProject(e.target.value)} disabled={!projectEntries.length}>
+            {!projectEntries.length && <option value="">未检测到项目</option>}
+            {projectEntries.map(([name, info]) =>
+              <option key={name} value={name}>{name}{info.available ? '' : '（未配置远端 DT）'}</option>)}
           </select>
         </label>
 
@@ -125,24 +125,30 @@ function StartDt({ tasks, initial, reports, onLaunch }: StartProps) {
             {tasks.map(t => <option key={t.id} value={t.id}>{t.id} · {t.title}</option>)}
           </select>
         </label>
-
-        <label className="rf-option">
-          <SlidersHorizontal size={15}/>{outcome === 'auto' ? autoLabel : outcome === 'block' ? '模拟阻断' : '模拟通过'}
-          <ChevronDown size={13}/>
-          <select aria-label="模拟结果" value={outcome} onChange={e => setOutcome(e.target.value)}>
-            <option value="auto">{autoLabel}</option>
-            <option value="block">模拟阻断</option>
-            <option value="pass">模拟通过</option>
-          </select>
-        </label>
-
       </div>
     </form>
 
     <p className="dt-hint">
-      <CircleCheck size={14}/>
-      当前使用示例数据，不会实际运行测试或阻止合入。
+      {selectedRemote?.available ? <CircleCheck size={14}/> : <CircleAlert size={14}/>}
+      {hintText}
     </p>
+
+    {activeRuns.length > 0 && <section className="dt dt-list">
+      <header><h2>远端执行记录</h2></header>
+      {activeRuns.map(run => <a key={run.id} href={'#dt/' + run.id}>
+        {run.status === 'running' ? <LoaderCircle size={16}/> : <CircleAlert size={16}/>}
+        <code>{run.task_id || run.id}</code>
+        <span>
+          {run.branch} · {run.project}
+          <small>{run.error || run.stage}</small>
+        </span>
+        <span data-verdict={run.status === 'failed' ? 'BLOCK' : undefined}>
+          {run.status === 'running' ? '执行中' : run.status === 'cancelled' ? '已停止' : '执行失败'}
+        </span>
+        <time>{new Date(run.started).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
+        <ChevronRight size={15}/>
+      </a>)}
+    </section>}
 
     <DtList reports={reports}/>
 
@@ -198,7 +204,7 @@ function FailedCase({ item, initial, report, copy, visit, onCoverage }: Pick<Rep
 }) {
   const [open, setOpen] = useState(initial)
   const [steps, setSteps] = useState(false)
-  const location = item.file + ':' + item.line
+  const location = item.line > 0 ? item.file + ':' + item.line : item.file
   const hasGap = report.coverage.some(f => f.file === item.file && f.missing_branches.length > 0)
   return <article className="dt-failure">
     <div className="dt-failure-head">
@@ -284,7 +290,7 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
   return <div className="dt dt-detail">
     <div className="dt-toolbar">
       <a href="#dt"><ArrowLeft size={15}/>全部门禁</a>
-      <span>{demo ? '离线示例' : '模拟执行'}</span>
+      <span>{demo ? '离线示例' : '远端 DT'}</span>
       {demo ? <button type="button" onClick={onToggleDemoState}>
         <RotateCcw size={13}/>{demoPassed ? '查看阻断示例' : '查看修复后'}
       </button> : <button type="button" onClick={onRerun}><RotateCcw size={13}/>重新执行</button>}
@@ -311,7 +317,7 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
       <dl className="dt-metrics">
         <div><dt>用例通过</dt><dd>{stats.passed}<small> / {stats.total}</small></dd></div>
         <div><dt>分支覆盖</dt><dd data-bad={stats.blockingRules.some(r => r.id === 'R3')}>
-          {stats.branchPct}<small>%</small>
+          {report.coverage.length ? <>{stats.branchPct}<small>%</small></> : <small>未采集</small>}
         </dd></div>
         <div><dt>执行耗时</dt><dd>{(report.duration_ms / 1000).toFixed(1)}<small> s</small></dd></div>
       </dl>
@@ -334,7 +340,10 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
 
     {tab === 'blockers' && <section className="dt-panel">
       {!blocked && !stats.blockingReasons.length && <p className="dt-pass-box">
-        <CircleCheck size={17}/>所有阻断规则均已通过，增量行覆盖 {stats.linePct}%，分支覆盖 {stats.branchPct}%。
+        <CircleCheck size={17}/>
+        {report.coverage.length
+          ? `所有阻断规则均已通过，增量行覆盖 ${stats.linePct}%，分支覆盖 ${stats.branchPct}%。`
+          : '所有阻断规则均已通过，DT 用例全部通过。'}
       </p>}
       {report.verdict === 'ERROR' && <p className="dt-empty">执行异常，请查看执行日志。</p>}
       {!stats.total && <p className="dt-empty">未执行任何用例，无法放行。</p>}
@@ -416,7 +425,7 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
                     </div>
                     <p>{c.status === 'failed' ? c.actual : c.expected}</p>
                     <div className="dt-mini-foot">
-                      <code>{c.file}:{c.line}</code>
+                      <code>{c.line > 0 ? `${c.file}:${c.line}` : c.file}</code>
                       <button type="button" className="dt-ghost" onClick={() => copy(reproCommand(report, c), '已复制单用例复现命令')}>
                         <Terminal size={12}/>复现命令
                       </button>
@@ -447,6 +456,7 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
 
       <div ref={coverageSection} className="dt-sec">
         <h3>变更文件增量覆盖率</h3>
+        {!report.coverage.length && <p className="dt-empty">当前报告未采集增量覆盖率数据（GTest JSON 暂不含 gcov 覆盖率）。</p>}
         <div className="dt-cov-list">
           {report.coverage.map(f => {
             const linePct = f.lines_total ? Math.round((f.lines_hit / f.lines_total) * 1000) / 10 : 0
@@ -520,31 +530,123 @@ interface PageProps {
   onSaveReports?: (next: DtGateReport[]) => void
 }
 
+function mergeReports(server: DtGateReport[], local: DtGateReport[]) {
+  const reports = new Map(server.map(report => [report.id, report]))
+  for (const report of local) if (!reports.has(report.id)) reports.set(report.id, report)
+  return [...reports.values()].sort((a, b) => b.started - a.started)
+}
+
 export function DtPage({ id, tasks, initial, copy, visit, reports: externalReports, onSaveReports }: PageProps) {
+  const dt = useDt()
+  const [serverReports, setServerReports] = useState<DtGateReport[]>([])
+  const [chosenProject, setChosenProject] = useState('')
+  const [syncError, setSyncError] = useState('')
+  const [launching, setLaunching] = useState(false)
+  const [launchError, setLaunchError] = useState('')
   const [localReports, setLocalReports] = useState<DtGateReport[]>(loadDtReports)
   const [demoPassed, setDemoPassed] = useState(false)
-  const reports = externalReports ?? localReports
+  const baseReports = externalReports ?? localReports
+  const baseReportsRef = useRef(baseReports)
+  useEffect(() => { baseReportsRef.current = baseReports }, [baseReports])
 
-  function launch(report: DtGateReport) {
-    const next = [report, ...reports]
-    if (onSaveReports) onSaveReports(next)
-    else setLocalReports(next)
-    saveDtReports(next)
-    location.hash = 'dt/' + report.id
+  const { data: dtData, detail: dtDetail } = dt
+  const reports = useMemo(() => mergeReports(serverReports, baseReports), [serverReports, baseReports])
+  const projects = useMemo(() => dtData?.projects ?? {}, [dtData])
+  const project = useMemo(() => {
+    if (chosenProject && Object.hasOwn(projects, chosenProject)) return chosenProject
+    const entries = Object.entries(projects)
+    return entries.find(([, remote]) => remote.available)?.[0] ?? entries[0]?.[0] ?? ''
+  }, [chosenProject, projects])
+
+  const activeRuns = useMemo(() => {
+    const knownIds = new Set(reports.map(r => r.id))
+    return (dtData?.runs ?? []).filter(run => !knownIds.has(run.id))
+  }, [dtData, reports])
+
+  useEffect(() => {
+    if (!dtData) return
+    const known = new Set(serverReports.map(report => report.id))
+    const targets = dtData.runs.filter(run =>
+      run.status === 'completed' && run.stats?.verdict && !known.has(run.id)
+    )
+    if (!targets.length) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const details = await Promise.all(targets.map(run => dtDetail(run.id)))
+        const next = details.map(detail => detail.report).filter((report): report is DtGateReport => Boolean(report))
+        if (!cancelled && next.length) {
+          setSyncError('')
+          setServerReports(prev => mergeReports(next, prev))
+          const merged = mergeReports(next, baseReportsRef.current)
+          if (onSaveReports) onSaveReports(merged)
+          else setLocalReports(merged)
+          saveDtReports(merged)
+        }
+      } catch {
+        if (!cancelled) setSyncError('同步远端 DT 结果失败。')
+      }
+    })()
+    return () => { cancelled = true }
+  }, [dtData, dtDetail, serverReports, onSaveReports])
+
+  async function launch(input: { project: string; branch: string; task_id: string }) {
+    if (!input.project || !projects[input.project]?.available) {
+      setLaunchError('本地 DT 服务尚未配置该项目的远端 Linux 环境。')
+      return
+    }
+    setLaunching(true)
+    setLaunchError('')
+    try {
+      await dt.launch(input)
+    } catch (error) {
+      setLaunchError(error instanceof Error ? error.message : 'DT 启动失败。')
+    } finally {
+      setLaunching(false)
+    }
   }
 
   if (!id) {
-    return <StartDt tasks={tasks} initial={initial} reports={reports} onLaunch={launch}/>
+    return <StartDt
+      key={initial}
+      tasks={tasks}
+      initial={initial}
+      projects={projects}
+      project={project}
+      onSelectProject={setChosenProject}
+      online={dt.online}
+      loading={dt.loading}
+      onLaunch={launch}
+      reports={reports}
+      activeRuns={activeRuns}
+      launching={launching}
+      launchError={launchError || syncError}
+    />
   }
 
   const demo = id === 'example'
+  const run = dt.data?.runs.find(item => item.id === id)
   const report = demo ? (demoPassed ? samplePassedDt : sampleBlockedDt) : reports.find(r => r.id === id)
   if (!report) {
+    if (run) {
+      return <div className="dt rf-launch-page">
+        <a href="#dt" className="dt-ghost"><ArrowLeft size={15}/>全部门禁</a>
+        <p className="dt-hint">
+          {run.status === 'running' ? `正在${run.stage}…` : run.error || 'DT 执行已结束，正在同步报告。'}
+        </p>
+        <div className="dt-failure-actions">
+          <button type="button" onClick={() => void dt.refresh()}><RotateCcw size={14}/>刷新状态</button>
+          {run.status === 'running' && <button type="button" onClick={() => void dt.cancel(run.id)}><Square size={13}/>停止执行</button>}
+        </div>
+      </div>
+    }
     return <div className="dt rf-launch-page">
       <a href="#dt" className="dt-ghost"><ArrowLeft size={15}/>全部门禁</a>
       <p className="dt-hint">找不到这次 DT 门禁报告，可能已在本地清理。</p>
     </div>
   }
+
+  const rerunProject = projects[report.project]?.available ? report.project : project
 
   return <DtReportView
     key={report.id + '-' + String(demoPassed)}
@@ -552,14 +654,7 @@ export function DtPage({ id, tasks, initial, copy, visit, reports: externalRepor
     demo={demo}
     demoPassed={demoPassed}
     onToggleDemoState={() => setDemoPassed(!demoPassed)}
-    onRerun={() => launch(buildSimulatedReport({
-      id: 'dt-' + Date.now().toString(36),
-      branch: report.branch,
-      suite: report.suite,
-      chipTarget: report.chips.length === 1 ? (report.chips[0] as DtChipTarget) : 'all',
-      task: tasks.find(t => t.id === report.task_id),
-      simulateFail: report.verdict === 'BLOCK',
-    }))}
+    onRerun={() => void launch({ project: rerunProject, branch: report.branch, task_id: report.task_id })}
     copy={copy}
     visit={visit}
   />

@@ -72,6 +72,8 @@ function planExamples() {
   ]
 }
 
+export const DTS_SAMPLE_IDS = new Set(['ISS-053', 'ISS-052', 'ISS-051', 'ISS-050', 'ISS-049', 'ISS-044'])
+
 function dtsExamples() {
   return [
     example('ISS',53,'双频单发时 NCGL 参数映射不一致','8211 在 BANDB 1L 场景新增 NCGL 映射，6229 对称路径未同步，需要确认两平台的预期行为。','进行中',

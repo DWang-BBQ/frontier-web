@@ -9,5 +9,16 @@
       "base_branch": "main",
       "feature_dir": "docs/feature"
     }
+  },
+  "dt": {
+    "org/group/repo": {
+      "host": "user@192.0.2.10",
+      "code_root": "/work/remote-repo"
+    }
+  },
+  "dts": {
+    "url": "https://mcp-gateway.example.com/mcp/dts",
+    "token": "",
+    "cookie": ""
   }
 }

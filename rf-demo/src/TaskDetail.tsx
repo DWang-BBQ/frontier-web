@@ -78,9 +78,13 @@ function Tools({task,launch,remote,skills,dataset,copy,start}:Props) {
     </select>
     {skill && cmd && <><pre>{cmd}</pre><div className="work-line"><button onClick={()=>copy(cmd)}>复制命令</button>
       <button className="work-primary" onClick={()=>start(skill)}>模拟运行</button></div></>}
-    <h3>代码仓</h3><code>{task.repoPath}</code>
-    <div className="work-line"><label><input type="checkbox" checked={ssh} onChange={e=>setSsh(e.target.checked)}/> Remote SSH</label>
-      <a href={ssh?'vscode://vscode-remote/ssh-remote+'+task.sshHost+task.repoPath:'vscode://file/D:'+task.repoPath}>用 VS Code 打开 ↗</a></div>
+    <h3>代码仓</h3><code>{task.repoPath || '未配置本地仓路径'}</code>
+    {task.repoPath && <div className="work-line"><label><input type="checkbox" checked={ssh} onChange={e=>setSsh(e.target.checked)}/> Remote SSH</label>
+      <a href={ssh?'vscode://vscode-remote/ssh-remote+'+task.sshHost+task.repoPath:'vscode://file/D:'+task.repoPath}>用 VS Code 打开 ↗</a></div>}
+    {task.remoteUrl && /^https?:\/\//i.test(task.remoteUrl) && <>
+      <h3>远端问题单</h3>
+      <a className="work-link" href={task.remoteUrl} target="_blank" rel="noreferrer noopener">在 DTS 系统中打开<ArrowUpRight size={15}/></a>
+    </>}
   </>
 }
 
