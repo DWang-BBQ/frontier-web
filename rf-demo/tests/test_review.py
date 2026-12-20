@@ -52,7 +52,7 @@ from pathlib import Path
 if 'mr' in sys.argv:
     assert sys.argv[1:] == ['--project','group/sub/DPD','mr','view','331','--format','json']
     refs=json.loads(Path('fixture').read_text())['mr']
-    print(json.dumps({'title':'Example','diff_refs':refs,'iid':331}))
+    print(json.dumps({'title':'Example','diff_refs':refs,'iid':331,'issue':refs.get('issue')}))
 else:
     assert sys.argv[sys.argv.index('--tools')+1] == ''
     prompt=sys.stdin.read()
@@ -134,6 +134,22 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(self.post(path+"/decision", {**mark,"note":"verified"}).status_code, 200)
         self.assertEqual(len(self.client.get(API+path).json()["actions"]), 3)
         self.assertEqual(self.client.get(API+path+"/files/review.json").json(), REPORT)
+
+    def test_reuse_preserves_correct_task_and_site(self):
+        first = self.post(data={**REQUEST, "task_id": "DTS001"}).json()["id"]
+        self.assertEqual(self.wait()["host"], HOST)
+        second = self.post(data={**REQUEST, "task_id": "DTS002"}).json()["id"]
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.wait()["task"], "DTS002")
+        self.assertEqual(self.post(data={**REQUEST, "task_id": "DTS001"}).json()["id"], first)
+
+    def test_explicit_issue_number_can_supply_the_local_task(self):
+        self.fixture(mr={**REPORT["mr"], "issue": "DTS2026110300546"})
+        self.launch()
+        self.assertEqual(self.wait()["task"], "DTS2026110300546")
+        self.fixture(mr={**REPORT["mr"], "issue": "see DTS2026110300546 or DTS002"})
+        self.launch()
+        self.assertEqual(self.wait()["task"], "")
 
     def test_retry_cancel_version(self):
         self.fixture(execution_status="partial")

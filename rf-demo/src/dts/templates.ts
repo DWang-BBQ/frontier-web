@@ -114,8 +114,19 @@ export function isHumanReviewField(fieldId: string): fieldId is HumanReviewField
   return Object.hasOwn(DTS_TEMPLATES, fieldId)
 }
 
-export function hasSubstantiveContent(fieldId: string, value: unknown): boolean {
+export type TemplateBodies = Record<string, string[]>
+
+function normalizedBody(value: string) {
+  return stripHtmlText(value).replace(PLACEHOLDER_RE, '').replace(/[\s\u200b]+/g, '')
+}
+
+export function hasSubstantiveContent(fieldId: string, value: unknown, bodies?: TemplateBodies): boolean {
   if (typeof value !== 'string') return false
+  const skeletons = bodies?.[fieldId]
+  if (skeletons?.length) {
+    const text = normalizedBody(value)
+    if (!text || skeletons.some(body => normalizedBody(body) === text)) return false
+  }
   const template = isHumanReviewField(fieldId) ? DTS_TEMPLATES[fieldId] : undefined
   const plain = template?.isHtml || /<[a-z][\s\S]*>/i.test(value) ? stripHtmlText(value) : value
   const lines = plain.split(/\r?\n/)
@@ -137,8 +148,8 @@ export function hasSubstantiveContent(fieldId: string, value: unknown): boolean 
 
 export type HumanReviewState = 'empty' | 'pending_review' | 'confirmed'
 
-export function humanReviewStatus(fieldId: string, value: unknown, confirmed: boolean): HumanReviewState {
-  if (!hasSubstantiveContent(fieldId, value)) return 'empty'
+export function humanReviewStatus(fieldId: string, value: unknown, confirmed: boolean, bodies?: TemplateBodies): HumanReviewState {
+  if (!hasSubstantiveContent(fieldId, value, bodies)) return 'empty'
   return confirmed ? 'confirmed' : 'pending_review'
 }
 
@@ -157,7 +168,7 @@ export interface TestEvidenceCheck {
   reason: string
 }
 
-export function checkTestEvidence(testReportHtml: unknown, attachments: DtsAttachmentItem[] = []): TestEvidenceCheck {
+export function checkTestEvidence(testReportHtml: unknown, attachments: DtsAttachmentItem[] = [], bodies?: TemplateBodies): TestEvidenceCheck {
   const html = typeof testReportHtml === 'string' ? testReportHtml : ''
   const images = extractRichTextImages(html)
   const validImages = images.filter(img => img.isRelative && !img.isBlob)
@@ -165,7 +176,7 @@ export function checkTestEvidence(testReportHtml: unknown, attachments: DtsAttac
   const validDocs = attachments.filter(
     att => att.isTestReport && att.status !== 'uploading' && att.status !== 'failed' && Boolean(att.fileUrl) && !att.fileUrl.startsWith('blob:'),
   )
-  const hasText = hasSubstantiveContent('sTestReport', html)
+  const hasText = hasSubstantiveContent('sTestReport', html, bodies)
 
   if (blobImages.length > 0) {
     return {

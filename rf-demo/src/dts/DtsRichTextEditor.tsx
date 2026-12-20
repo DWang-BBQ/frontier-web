@@ -1,6 +1,7 @@
 import { ImagePlus } from 'lucide-react'
 import { useEffect, useRef } from 'react'
-import { extractRichTextImages, htmlToPreviewHtml, previewHtmlToDraftHtml, sanitizeDtsHtml } from './html'
+import { templateHtml } from './presets'
+import { extractRichTextImages, htmlToPreviewHtml, previewHtmlToDraftHtml, sanitizeDtsHtml, textParagraph } from './html'
 
 interface Props {
   dtsNo: string
@@ -8,11 +9,12 @@ interface Props {
   placeholder?: string
   disabled?: boolean
   isDemo?: boolean
+  templateMode?: boolean
   onChange: (nextHtml: string) => void
   onNotice?: (message: string) => void
 }
 
-export function DtsRichTextEditor({ dtsNo, value, placeholder, disabled, isDemo, onChange, onNotice }: Props) {
+export function DtsRichTextEditor({ dtsNo, value, placeholder, disabled, isDemo, templateMode, onChange, onNotice }: Props) {
   const editorRef = useRef<HTMLDivElement>(null)
   const lastEmittedRef = useRef(value)
 
@@ -31,7 +33,10 @@ export function DtsRichTextEditor({ dtsNo, value, placeholder, disabled, isDemo,
   function emitFromDom() {
     const el = editorRef.current
     if (!el) return
-    const nextDraftHtml = previewHtmlToDraftHtml(el.innerHTML)
+    const nextDraftHtml = templateMode && el.childElementCount === 0
+      ? el.textContent ? textParagraph(el.textContent) : ''
+      : previewHtmlToDraftHtml(el.innerHTML)
+    if (nextDraftHtml === lastEmittedRef.current) return
     lastEmittedRef.current = nextDraftHtml
     onChange(nextDraftHtml)
   }
@@ -63,6 +68,12 @@ export function DtsRichTextEditor({ dtsNo, value, placeholder, disabled, isDemo,
   function handlePaste(e: React.ClipboardEvent<HTMLDivElement>) {
     if (disabled) return
     const items = Array.from(e.clipboardData.items)
+    if (templateMode) {
+      e.preventDefault()
+      const text = e.clipboardData.getData('text/html') || e.clipboardData.getData('text/plain')
+      if (text) insertSafeHtmlAtCaret(templateHtml(text))
+      return
+    }
     const imageItem = items.find(item => item.type.startsWith('image/'))
     if (imageItem) {
       e.preventDefault()
@@ -106,8 +117,8 @@ export function DtsRichTextEditor({ dtsNo, value, placeholder, disabled, isDemo,
 
   return (
     <div className="dts-rt-editor">
-      <div className="dts-rt-toolbar">
-        <span>支持粘贴富文本与 Ctrl+V 截图 · 已清洗脚本/事件属性</span>
+      {!templateMode && <div className="dts-rt-toolbar">
+        <span>{isDemo ? '可粘贴富文本或模拟截图' : '可粘贴富文本'}</span>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           {validImgCount > 0 && <span className="dts-badge" data-tone="ok">图片 {validImgCount} 张</span>}
           {blobCount > 0 && <span className="dts-badge" data-tone="danger">含未上传临时图 {blobCount} 张</span>}
@@ -117,7 +128,7 @@ export function DtsRichTextEditor({ dtsNo, value, placeholder, disabled, isDemo,
             </button>
           )}
         </div>
-      </div>
+      </div>}
       <div
         ref={editorRef}
         className="dts-rt-editable"
@@ -125,7 +136,7 @@ export function DtsRichTextEditor({ dtsNo, value, placeholder, disabled, isDemo,
         suppressContentEditableWarning
         data-placeholder={placeholder || '请输入内容…'}
         onInput={emitFromDom}
-        onBlur={emitFromDom}
+        onDrop={e => { if (templateMode) e.preventDefault() }}
         onPaste={handlePaste}
       />
     </div>

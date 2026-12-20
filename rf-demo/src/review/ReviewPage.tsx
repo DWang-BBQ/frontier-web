@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Download, GitPullRequest, Hash, Link2, LoaderCircle, RotateCcw, Square } from 'lucide-react'
 import { useClock } from '../useClock'
 import type { WorkbenchTask } from '../data'
@@ -8,6 +8,7 @@ import { ReportView } from './ReportView'
 import { LaunchComposer } from '../ComposerFrame'
 import { RevisionTrace } from './RevisionTrace'
 import { saveFile } from '../reports'
+import { fetchReviewDt, type DtService, type ReviewDtResult } from '../dt/api'
 import './review.css'
 
 function downloadSample() {
@@ -144,7 +145,49 @@ function Progress({run,service}:{run:Review;service:Reviews}) {
   </section>
 }
 
-export function ReviewPage({service:s,id,tasks,initial,copy}:{service:Reviews;id:string;tasks:WorkbenchTask[];initial:string;copy:(v:string)=>void}) {
+function ReviewDt({ run, dt }: { run: Review; dt: DtService }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const remote = dt.data?.projects[run.project]
+  const [result, setResult] = useState<ReviewDtResult>()
+  useEffect(() => {
+    let active = true
+    fetchReviewDt(run.id).then(data => {
+      if (active) { setResult(data); setError('') }
+    }).catch(err => {
+      if (active) { setResult(undefined); setError(err.message) }
+    })
+    return () => { active = false }
+  }, [run, dt.data])
+  if (!result?.eligible) return error ? <p className="rv-error" role="alert">{error}</p> : null
+  const linked = result.match
+  if (!remote?.available && !linked) return null
+  async function launch() {
+    setBusy(true)
+    setError('')
+    try {
+      await dt.launch({ review_id: run.id })
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <div className="rv-dt">
+    <span>DT · <code>{run.head.slice(0, 8)}</code></span>
+    {linked ? <a href={'#dt/' + linked.id}>
+      {linked.verified ? '已通过' : linked.stats.verdict === 'BLOCK' ? '已阻断' : '未核验'}
+      {' · '}{linked.stats.passed}/{linked.stats.total} 通过<ChevronRight size={13}/>
+    </a> : <span>暂无匹配本次检视的 DT 结果</span>}
+    {remote?.available && <button type="button" disabled={busy || remote.busy} onClick={launch}
+      title={`在 ${remote.host} 核对当前提交并重新构建，不会切换分支`}>
+      {busy ? '正在启动…' : remote.busy ? '工作区执行中' : '执行同版本 DT'}
+    </button>}
+    {error && <span role="alert">{error}</span>}
+  </div>
+}
+
+export function ReviewPage({service:s,dt,id,tasks,initial,copy}:{service:Reviews;dt:DtService;id:string;tasks:WorkbenchTask[];initial:string;copy:(v:string)=>void}) {
   const [busy,wait] = useState(false)
   const [error,fail] = useState('')
   if (!id) return <StartReview service={s} tasks={tasks} initial={initial}/>
@@ -167,6 +210,7 @@ export function ReviewPage({service:s,id,tasks,initial,copy}:{service:Reviews;id
       </>}
     </div>
     {error&&<p role="alert" className="rv-error">{error}</p>}
+    {run && !demo && s.online && dt.online && run.status === 'completed' && <ReviewDt run={run} dt={dt}/>}
     {!run ? <p>{s.loading?'正在读取检视…':!s.online?'请连接本机检视服务。':'没有找到这次检视。'}</p> : <>
       {['completed','partial'].includes(run.status)?
         <ReportView run={run} copy={copy} stages={!demo&&<StageLog run={run}/>}/>:

@@ -1,0 +1,12 @@
+{
+  "name": "示例 · 开发修改与回归（非质量部原版）",
+  "nodeCode": "DTS009",
+  "values": {
+    "sReasonAnalysis": "<p><strong>问题现象与引入版本</strong></p><p>[填写]</p><p><strong>根因及影响范围</strong></p><p>[填写]</p>",
+    "sAchieveDescibe": "<p>1、具体修改点及涉及模块：[填写]</p><p>2、评审与检视记录：[填写]</p>",
+    "sModifyDocument": "修改文件：[填写]\n合入版本及 MR：[填写]",
+    "sHandleSuggest": "定位结论　[填写]\n处理结果　[填写]\n提请审核　[填写]",
+    "sTestReport": "<p>测试环境及版本：[填写]</p><table><thead><tr><th>场景</th><th>预期</th><th>实测</th></tr></thead><tbody><tr><td>[填写]</td><td>[填写]</td><td>[填写]</td></tr></tbody></table><p>未覆盖项：[填写]</p>",
+    "sTestSuggest": "1、影响平台与芯片：[填写]\n2、回归范围与通过标准：[填写]\n3、与提单人及 TSE 的澄清情况：[据实填写]"
+  }
+}

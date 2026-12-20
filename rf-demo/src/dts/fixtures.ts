@@ -121,7 +121,6 @@ export const DTS009_FIELDS: DtsFieldSchema[] = [
     required: true,
     editable: true,
     booleanLabels: ['是（无需修改代码）', '否（需要修改代码）'],
-    help: '确认本次有代码改动时选择“否”，将提交布尔值 false 并展开修改与验证项。',
   },
   {
     fieldId: 'sReasonAnalysis',
@@ -184,7 +183,7 @@ export const DTS009_FIELDS: DtsFieldSchema[] = [
     control: 'tristate',
     required: true,
     editable: true,
-    help: '保留三态（是 / 否 / 暂未指定 null），由处理人自行判断，不预选。',
+    help: '请根据实际情况选择，无法判断时可选暂未指定。',
   },
   {
     fieldId: 'bIsSuspectedVUL',
@@ -193,7 +192,7 @@ export const DTS009_FIELDS: DtsFieldSchema[] = [
     control: 'tristate',
     required: true,
     editable: true,
-    help: '保留三态（是 / 否 / 暂未指定 null），由处理人自行判断，不预选。',
+    help: '请根据实际情况选择，无法判断时可选暂未指定。',
   },
   {
     fieldId: 'sAchieveDescibe',

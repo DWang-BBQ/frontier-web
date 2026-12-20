@@ -1,5 +1,5 @@
 import { extractRichTextImages, previewHtmlToDraftHtml, stripHtmlText } from './html.ts'
-import { checkTestEvidence, hasSubstantiveContent, isHumanReviewField } from './templates.ts'
+import { checkTestEvidence, hasSubstantiveContent, isHumanReviewField, type TemplateBodies } from './templates.ts'
 import type {
   DtsAttachmentItem,
   DtsCascadeItem,
@@ -60,6 +60,25 @@ export interface DraftMergeResult {
 function stableEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (a == null || b == null) return false
+  if (typeof a === 'string' && typeof b === 'string' && /<img\b/i.test(a) && /<img\b/i.test(b)) {
+    return previewHtmlToDraftHtml(a) === previewHtmlToDraftHtml(b)
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    // Labels and UI-only metadata disappear in the DTS wire format.
+    if (a.length !== b.length) return false
+    return a.every((item, index) => {
+      const other = b[index]
+      if (item && other && typeof item === 'object' && typeof other === 'object') {
+        if ('key' in item && 'value' in item) {
+          return item.key === other.key && item.value === other.value
+        }
+        if ('fileUrl' in item && 'fileName' in item) {
+          return item.fileUrl === other.fileUrl && item.fileName === other.fileName && item.fileSize === other.fileSize
+        }
+      }
+      return stableEqual(item, other)
+    })
+  }
   if (typeof a === 'object' && typeof b === 'object') {
     return JSON.stringify(a) === JSON.stringify(b)
   }
@@ -113,7 +132,10 @@ export function normalizeTimestamp(value: unknown): number | null {
   return null
 }
 
-export function isFieldFilled(field: EvaluatedField, value: unknown): boolean {
+export function isFieldFilled(field: EvaluatedField, value: unknown, bodies?: TemplateBodies): boolean {
+  if (bodies?.[field.fieldId]?.length && typeof value === 'string') {
+    return hasSubstantiveContent(field.fieldId, value, bodies)
+  }
   switch (field.control) {
     case 'boolean':
       return value === true || value === false
@@ -157,7 +179,7 @@ export function validateTransition(
   fields: EvaluatedField[],
   values: Record<string, unknown>,
   event: DtsEventOption | undefined,
-  options: { currentNodeCode: string; requireTestEvidence?: boolean } = { currentNodeCode: '' },
+  options: { currentNodeCode: string; requireTestEvidence?: boolean; templateBodies?: TemplateBodies } = { currentNodeCode: '' },
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = []
   if (!event) {
@@ -190,7 +212,7 @@ export function validateTransition(
       }
     }
 
-    if (field.required && !isFieldFilled(field, val)) {
+    if (field.required && !isFieldFilled(field, val, options.templateBodies)) {
       issues.push({ fieldId: field.fieldId, section: field.section, message: `请填写必填项：${field.label}（${field.fieldId}）。` })
     }
   }
@@ -202,7 +224,7 @@ export function validateTransition(
 
   if (shouldCheckEvidence) {
     const attachments = Array.isArray(values.sAttachment) ? (values.sAttachment as DtsAttachmentItem[]) : []
-    const evidence = checkTestEvidence(values.sTestReport, attachments)
+    const evidence = checkTestEvidence(values.sTestReport, attachments, options.templateBodies)
     if (!evidence.ok) {
       issues.push({ fieldId: 'sTestReport', section: 'test', message: evidence.reason })
     }
@@ -211,37 +233,34 @@ export function validateTransition(
   return issues
 }
 
-function findOptionLabel(options: DtsFieldOption[], key: string): string {
-  for (const opt of options) {
-    if (opt.key === key) return opt.label
-    if (opt.children?.length) {
-      const nested = findOptionLabel(opt.children, key)
-      if (nested) return nested
-    }
-  }
-  return ''
+export function displayFieldLabel(field: DtsFieldSchema): string {
+  if (field.fieldId === 'bIsNoModify') return '代码修改情况'
+  return field.label.replace(/（级联）$/, '')
 }
 
 export function formatFieldDisplayValue(field: EvaluatedField, value: unknown): string {
   if (value === undefined) return '（未填写）'
-  if (value === null) return '未指定（null）'
+  if (value === null) return '未指定'
   if (typeof value === 'boolean') {
-    if (field.booleanLabels) return `${value ? field.booleanLabels[0] : field.booleanLabels[1]} (${String(value)})`
-    return value ? '是 (true)' : '否 (false)'
+    if (field.fieldId === 'bIsNoModify') return value ? '无需修改代码' : '有代码修改'
+    return field.booleanLabels?.[value ? 0 : 1] || (value ? '是' : '否')
   }
   if (field.control === 'cascade' && Array.isArray(value)) {
     const items = value as DtsCascadeItem[]
-    return items
-      .filter(i => i.value !== null && i.value !== '')
-      .map(i => {
-        const label = i.label || findOptionLabel(field.options, String(i.value))
-        return label ? `${label} [${i.key}=${i.value}]` : `${i.key}=${i.value}`
-      })
-      .join(' / ') || '（未选择）'
+    // The same value can occur at multiple levels with different labels.
+    let options = field.options
+    const path: string[] = []
+    for (const item of items) {
+      if (item.value == null || item.value === '') continue
+      const choice = options.find(option => option.key === item.value)
+      path.push(choice?.label || item.label || '选项名称缺失，请核对')
+      options = choice?.children ?? []
+    }
+    return path.join(' › ') || '未选择'
   }
   if (field.control === 'select' && typeof value === 'string') {
-    const label = findOptionLabel(field.options, value)
-    return label ? `${label} (${value})` : value
+    if (!value) return '未选择'
+    return field.options.find(option => option.key === value)?.label || '选项名称缺失，请核对'
   }
   if (field.control === 'attachment' && Array.isArray(value)) {
     return `${value.length} 个附件`
@@ -254,7 +273,7 @@ export function formatFieldDisplayValue(field: EvaluatedField, value: unknown): 
   }
   if (field.control === 'date') {
     const ts = normalizeTimestamp(value)
-    return ts ? `${new Date(ts).toISOString().slice(0, 10)} (${ts})` : String(value)
+    return ts ? new Date(ts).toISOString().slice(0, 10) : '日期无效，请核对'
   }
   const str = String(value).replace(/\s+/g, ' ').trim()
   return str.length > 100 ? str.slice(0, 100) + '…' : str || '（空）'
@@ -281,6 +300,7 @@ export function serializeDtsPayload(
   values: Record<string, unknown>,
   initialValues: Record<string, unknown>,
   event: DtsEventOption | undefined,
+  options: { draft?: boolean; templateBodies?: TemplateBodies } = {},
 ): SerializedTransitionPayload {
   const dtsInfo: Record<string, unknown> = {}
   const changes: SerializedChange[] = []
@@ -300,6 +320,11 @@ export function serializeDtsPayload(
       continue
     }
     if (val === undefined) continue
+    // Drafts keep unfinished text. Do not send an untouched optional outline for review.
+    if (!options.draft && !field.required && typeof val === 'string' && val.trim()
+      && (isHumanReviewField(field.fieldId) || options.templateBodies?.[field.fieldId]?.length)
+      && !hasSubstantiveContent(field.fieldId, val, options.templateBodies)
+      && !(field.control === 'richtext' && extractRichTextImages(val).length)) continue
 
     let serialized: unknown = val
     if (field.control === 'richtext' && typeof val === 'string') {
@@ -325,7 +350,8 @@ export function serializeDtsPayload(
     }
 
     // Include required values, explicit boolean/tristate/null, and non-empty optional values
-    const isMeaningful = field.required
+    const explicitlyCleared = field.control === 'attachment' && Array.isArray(val) && val.length === 0
+    const isMeaningful = field.required || explicitlyCleared
       || typeof serialized === 'boolean'
       || serialized === null
       || (Array.isArray(serialized) && serialized.length > 0)

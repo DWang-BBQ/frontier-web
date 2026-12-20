@@ -20,6 +20,10 @@ function escapeAttr(value: string): string {
     .replaceAll('>', '&gt;')
 }
 
+export function textParagraph(text: string): string {
+  return `<p>${escapeAttr(text)}</p>`
+}
+
 export function isSafeHttpUrl(url: string): boolean {
   const clean = url.trim()
   return /^https?:\/\/[^\s<>"']+$/i.test(clean)

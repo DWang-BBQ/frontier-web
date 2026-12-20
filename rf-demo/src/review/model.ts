@@ -8,6 +8,7 @@ export interface Decision {issue:string; value:keyof typeof decisions; note:stri
 export type Action = Turn | Decision
 
 export interface Review {
+  host?:string
   id:string; project:string; iid:number; title:string; backend:Backend; active?:Backend
   base:string; head:string; task?:string; status:keyof typeof states; profile:string
   recommendation?:'APPROVE'|'NEEDS_REVIEW'|'REJECT'|'INCOMPLETE'

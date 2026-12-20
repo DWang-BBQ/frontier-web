@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import reports, runner
+from . import evidence, reports, runner
 from .dt import service as dt_service
 from .dts import service as dts_service
 from .fvtool import service as fvtool_service
@@ -59,6 +59,9 @@ class Reviews:
         self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.home / "reviews.sqlite")
         self.db.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, data TEXT)")
+        self.db.execute("""CREATE INDEX IF NOT EXISTS reviews_by_task ON runs(
+            json_extract(data, '$.host'), json_extract(data, '$.task'), json_extract(data, '$.started')
+        )""")
         self.db.execute("CREATE TABLE IF NOT EXISTS actions(run TEXT, issue TEXT, data TEXT)")
         self.host = config.get("host", "")
         self.projects = {k: runner.Project(**v) for k, v in config.get("projects", {}).items()}
@@ -81,6 +84,14 @@ class Reviews:
         result = [json.loads(row[0]) for row in self.db.execute("SELECT data FROM runs ORDER BY rowid DESC")]
         return sorted(result, key=lambda entry: entry["started"], reverse=True)
 
+    def for_task(self, task):
+        rows = self.db.execute("""
+            SELECT data FROM runs
+            WHERE json_extract(data, '$.host') = ? AND json_extract(data, '$.task') = ?
+            ORDER BY json_extract(data, '$.started') DESC, rowid DESC
+        """, (self.host, task))
+        return [json.loads(row[0]) for row in rows]
+
     def snapshot(self):
         return dict(agents=self.agents, host=self.host, codehub=self.has_cli,
                     projects={k: v.profile for k, v in self.projects.items()},
@@ -99,14 +110,15 @@ class Reviews:
             cfg.check()
             if not self.has_cli or body.backend not in self.agents:
                 raise ValueError("本机缺少 codehub-cli 或所选 Agent。")
-            base, head, title = await runner.metadata(cfg, project, iid)
+            base, head, title, issue = await runner.metadata(cfg, project, iid)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        task_id = body.task_id or issue
         key = hashlib.sha256(json.dumps([self.host, project, iid, base, head, body.backend,
                                          asdict(cfg)], sort_keys=True).encode()).hexdigest()
         previous = None
         for entry in self.all():
-            if entry["key"] == key and not previous:
+            if entry["key"] == key and entry.get("task", "") == task_id and not previous:
                 previous = entry
             if (entry["project"] == project and entry["iid"] == iid
                     and entry["status"] in {"completed", "partial"} and not entry.get("stale")
@@ -114,6 +126,9 @@ class Reviews:
                 self.save(entry, stale=True)
         if previous and (previous["status"] == "running" or
                          previous["status"] == "completed" and not previous.get("stale")):
+            # Older rows have no explicit host. The matching cache key includes it.
+            if not previous.get("host"):
+                self.save(previous, host=self.host)
             return {"id": previous["id"]}
         uid = uuid.uuid4().hex
         folder = self.home / uid
@@ -124,8 +139,8 @@ class Reviews:
             if state.is_file():
                 shutil.copyfile(state, folder / "state.json")
                 resume = True
-        run = dict(id=uid, key=key, iid=iid, project=project, title=title, head=head, base=base,
-                   backend=body.backend, profile=cfg.profile, task=body.task_id, started=now(),
+        run = dict(id=uid, key=key, host=self.host, iid=iid, project=project, title=title, head=head, base=base,
+                   backend=body.backend, profile=cfg.profile, task=task_id, started=now(),
                    status="running", stage="恢复检视" if resume else "读取变更与项目上下文",
                    logs=["恢复检视" if resume else "读取变更与项目上下文"], files=[], issueCount=0, behaviorCount=0)
         self.save(run)
@@ -308,6 +323,7 @@ def create_app(home=ROOT / ".review", config=None, sdd_home=None, graphify_home=
             raise HTTPException(404)
         return FileResponse(file, filename=name, media_type="application/octet-stream")
 
+    app.include_router(evidence.router())
     app.include_router(sdd_service.router())
     app.include_router(graphify_service.router())
     app.include_router(dt_service.router())

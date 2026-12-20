@@ -5,18 +5,22 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { executeDtsTicket, fetchDtsDetail, fetchDtsTransitionConfig, saveDtsDraft } from './api'
 import { DtsRichTextEditor } from './DtsRichTextEditor'
+import { DtsTemplatePicker } from './DtsTemplatePicker'
+import { rememberReportFlags, restoreReportFlags } from './draftReports'
+import { bodyIds, loadPresets, presetPatch, type DtsPreset } from './presets'
+import { DtsReferences } from './DtsReferences'
 import {
-  evaluateFields, formatFieldDisplayValue, mergeDraftValues, serializeDtsPayload, validateTransition,
+  displayFieldLabel, evaluateFields, formatFieldDisplayValue, isFieldFilled, mergeDraftValues, serializeDtsPayload, validateTransition,
   type EvaluatedField, type ValidationIssue,
 } from './engine'
 import { DEMO_HANDLER_DIRECTORY, OFFLINE_DTS_TICKETS } from './fixtures'
 import { extractLogLinks, htmlToPreviewHtml, parseMrLinks } from './html'
 import {
   checkTestEvidence, DTS_TEMPLATES, hasSubstantiveContent, HUMAN_REVIEW_LABELS,
-  humanReviewStatus, isHumanReviewField, type HumanReviewFieldId,
+  humanReviewStatus, isHumanReviewField, type HumanReviewFieldId, type TemplateBodies,
 } from './templates'
 import type {
-  DtsAttachmentItem, DtsCascadeItem, DtsFieldOption, DtsFieldSection,
+  DtsAttachmentItem, DtsCascadeItem, DtsFieldOption,
   DtsTicketDetail, DtsTransitionConfig,
 } from './types'
 import './dts.css'
@@ -30,13 +34,20 @@ interface Props {
   onAfterExecute?: (dtsNo: string) => void
 }
 
-const SECTION_META: { id: DtsFieldSection; code: string; title: string }[] = [
-  { id: 'locate', code: '01', title: '问题定位 · 原因分析、缺陷分类' },
-  { id: 'modify', code: '02', title: '修改说明 · 实现说明、MR 链接' },
-  { id: 'test', code: '03', title: '测试验证 · 测试建议、报告、附件' },
-  { id: 'opinion', code: '04', title: '处理意见' },
-  { id: 'other', code: '05', title: '其他属性' },
-]
+function groupOf(field: EvaluatedField) {
+  if (field.section === 'flow' || field.section === 'other') return 'quick'
+  return field.section === 'test' ? 'test' : 'dev'
+}
+
+function collectBodies(items: DtsPreset[], previous: TemplateBodies = {}): TemplateBodies {
+  const bodies = { ...previous }
+  for (const item of items) {
+    for (const [id, body] of Object.entries(item.values)) {
+      if (!bodies[id]?.includes(body)) bodies[id] = [...(bodies[id] ?? []), body]
+    }
+  }
+  return bodies
+}
 
 function SafeHtml({ html, dtsNo }: { html: string; dtsNo: string }) {
   const safe = useMemo(() => htmlToPreviewHtml(html, dtsNo), [html, dtsNo])
@@ -93,7 +104,7 @@ function CascadeControl({
         const parentMissing = idx > 0 && !current[idx - 1]?.value
         return (
           <label key={keyName} className="dts-cascade-level">
-            <small>{labels[idx] || keyName} ({keyName})</small>
+            <small title={keyName}>{labels[idx] || keyName}</small>
             <select
               className="dts-select"
               disabled={disabled || parentMissing || !opts.length}
@@ -102,7 +113,7 @@ function CascadeControl({
             >
               <option value="">{parentMissing ? '请先选择上一级' : '请选择…'}</option>
               {opts.map(opt => (
-                <option key={opt.key} value={opt.key}>{opt.label} ({opt.key})</option>
+              <option key={opt.key} value={opt.key}>{opt.label}</option>
               ))}
             </select>
           </label>
@@ -119,6 +130,11 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
   const [values, setValues] = useState<Record<string, unknown>>({})
   const [confirmedFields, setConfirmedFields] = useState<Record<string, boolean>>({})
   const [dirty, setDirty] = useState(false)
+  const [presets, setPresets] = useState<DtsPreset[] | null>([])
+  const [templateBodies, setTemplateBodies] = useState<TemplateBodies>({})
+  const [quickOpen, setQuickOpen] = useState(true)
+  const [focused, setFocused] = useState(false)
+  const [page, setPage] = useState<'dev' | 'test'>('dev')
   const [draftMeta, setDraftMeta] = useState<{ applied: boolean; source: string; updatedAt: string; conflicts: string[]; mismatchReason: string }>({
     applied: false, source: '', updatedAt: '', conflicts: [], mismatchReason: '',
   })
@@ -133,7 +149,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
 
   // Layout & mobile tab state
   const [mobilePane, setMobilePane] = useState<'ref' | 'edit'>('edit')
-  const [leftPct, setLeftPct] = useState(35)
+  const [leftPct, setLeftPct] = useState(29)
   const splitRef = useRef<HTMLDivElement>(null)
   const draggingRef = useRef(false)
 
@@ -156,10 +172,20 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
       const cfg = await fetchDtsTransitionConfig(dtsNo)
       setConfig(cfg)
       const merged = mergeDraftValues(cfg.initialValues, cfg.draft, cfg.currentNodeCode, cfg.currentHandler)
+      if (merged.applied && !merged.mismatchReason && Array.isArray(cfg.draft?.values.sAttachment)) {
+        merged.values.sAttachment = restoreReportFlags(cfg, cfg.draft.values.sAttachment)
+      }
       if (!merged.values.eventNo && cfg.events[0]?.eventNo) {
         merged.values.eventNo = cfg.events[0].eventNo
       }
       setValues(merged.values)
+      let local: DtsPreset[] | null = null
+      try { local = loadPresets(cfg.currentNodeCode) } catch { /* Keep the editor usable without browser storage. */ }
+      setPresets(local)
+      setTemplateBodies(collectBodies(local ?? []))
+      setQuickOpen(!merged.applied || !merged.values.eventNo || evaluateFields(cfg.fields, merged.values)
+        .some(f => groupOf(f) === 'quick' && !f.hidden && f.required && !isFieldFilled(f, merged.values[f.fieldId])))
+      setPage('dev')
       setConfirmedFields({})
       setDirty(false)
       setIssues([])
@@ -167,10 +193,13 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
         applied: merged.applied,
         source: cfg.draft?.source || '',
         updatedAt: cfg.draft?.updatedAt || '',
-        conflicts: merged.conflicts,
+        conflicts: merged.conflicts.map(id => {
+          const field = cfg.fields.find(f => f.fieldId === id)
+          return field ? displayFieldLabel(field) : id === 'eventNo' ? '处理方式' : '其他属性'
+        }),
         mismatchReason: merged.mismatchReason,
       })
-      const firstRelated = cfg.detail?.relatedTickets[0]?.id || OFFLINE_DTS_TICKETS.find(t => t.id !== dtsNo)?.id || ''
+      const firstRelated = cfg.detail?.relatedTickets[0]?.id || (cfg.isDemo && OFFLINE_DTS_TICKETS.find(t => t.id !== dtsNo)?.id) || ''
       if (firstRelated) setRefIdInput(firstRelated)
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : '加载 DTS 走单配置失败。')
@@ -247,8 +276,8 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
   )
 
   const serializedPreview = useMemo(
-    () => config ? serializeDtsPayload(evaluatedFields, values, config.initialValues, selectedEvent) : null,
-    [config, evaluatedFields, values, selectedEvent],
+    () => config ? serializeDtsPayload(evaluatedFields, values, config.initialValues, selectedEvent, { templateBodies }) : null,
+    [config, evaluatedFields, values, selectedEvent, templateBodies],
   )
 
   const issueByField = useMemo(() => {
@@ -261,8 +290,8 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
 
   const testEvidence = useMemo(() => {
     const atts = Array.isArray(values.sAttachment) ? (values.sAttachment as DtsAttachmentItem[]) : []
-    return checkTestEvidence(values.sTestReport, atts)
-  }, [values.sTestReport, values.sAttachment])
+    return checkTestEvidence(values.sTestReport, atts, templateBodies)
+  }, [values.sTestReport, values.sAttachment, templateBodies])
 
   const activeReference = refTab === 'current' ? (config?.detail ?? null) : refDetail
   const activeRefLogLinks = useMemo(
@@ -278,6 +307,22 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
       setConfirmedFields(prev => ({ ...prev, [fieldId]: false }))
     }
     setIssues(prev => prev.filter(i => i.fieldId !== fieldId))
+  }
+
+  function prefill(item: DtsPreset) {
+    if (!config?.canEdit || savingDraft || executing) return
+    const patch = presetPatch(item, config.currentNodeCode, evaluatedFields, values)
+    const count = Object.keys(patch).length
+    if (!count) {
+      notify('没有可预填的空项，已保留现有内容。')
+      return
+    }
+    setValues(prev => ({ ...prev, ...patch }))
+    setConfirmedFields(prev => ({ ...prev, ...Object.fromEntries(Object.keys(patch).map(id => [id, false])) }))
+    setIssues(prev => prev.filter(issue => !Object.hasOwn(patch, issue.fieldId)))
+    setDirty(true)
+    setActionFeedback(null)
+    notify('已用「' + item.name + '」预填 ' + count + ' 项，请补充实际内容。')
   }
 
   function applyTemplate(fieldId: HumanReviewFieldId, mode: 'replace' | 'append') {
@@ -314,15 +359,17 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
     setSavingDraft(true)
     setActionFeedback(null)
     try {
+      const draft = serializeDtsPayload(evaluatedFields, values, config.initialValues, selectedEvent, { draft: true })
       const res = await saveDtsDraft(
         config.id,
         {
-          eventNo: serializedPreview.eventNo,
-          targetNodeNo: serializedPreview.targetNodeNo,
-          dtsInfo: serializedPreview.dtsInfo,
+          eventNo: draft.eventNo,
+          targetNodeNo: draft.targetNodeNo,
+          dtsInfo: draft.dtsInfo,
         },
         { isDemo: config.isDemo, handler: config.currentHandler },
       )
+      const flagsSaved = rememberReportFlags(config, draft.attachments)
       setDirty(false)
       setDraftMeta(prev => ({
         ...prev,
@@ -332,8 +379,8 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
         conflicts: [],
       }))
       setActionFeedback({
-        tone: 'ok',
-        text: res.isDemo
+        tone: flagsSaved ? 'ok' : 'warn',
+        text: !flagsSaved ? '草稿已保存，浏览器无法保留测试报告标记。下次打开请重新核对。' : res.isDemo
           ? '已保存到本地演示草稿（重新进入工作区可验证字段与附件恢复，节点保持不变）。'
           : '已保存到远端 DTS 草稿，节点保持不变。',
       })
@@ -351,16 +398,22 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
     if (!config) return
     const found = validateTransition(evaluatedFields, values, selectedEvent, {
       currentNodeCode: config.currentNodeCode,
+      templateBodies,
     })
     setIssues(found)
     if (found.length > 0) {
       setActionFeedback({ tone: 'error', text: `共有 ${found.length} 项校验未通过，请先定位修复标红字段。` })
       const firstId = found[0].fieldId
-      const target = document.getElementById(`dts-field-${firstId}`)
-      target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      const first = evaluatedFields.find(f => f.fieldId === firstId)
+      const group = first ? groupOf(first) : 'quick'
+      setMobilePane('edit')
+      if (group === 'quick') setQuickOpen(true)
+      else setPage(group)
+      requestAnimationFrame(() => document.getElementById('dts-field-' + firstId)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
       return
     }
     setActionFeedback(null)
+    setShowRawPayload(false)
     setConfirmOpen(true)
   }
 
@@ -378,6 +431,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
         },
         { isDemo: config.isDemo },
       )
+      rememberReportFlags(config, [])
       setConfirmOpen(false)
       setDirty(false)
       notify(res.isDemo
@@ -423,7 +477,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
 
   function renderFieldControl(field: EvaluatedField) {
     const val = values[field.fieldId]
-    const disabled = !config?.canEdit || Boolean(field.readonly)
+    const disabled = !config?.canEdit || Boolean(field.readonly) || field.editable === false || savingDraft || executing
 
     if (field.control === 'handler') {
       const q = handlerQuery.trim().toLowerCase()
@@ -440,8 +494,9 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
             placeholder={field.placeholder || '姓名 工号（多人用英文分号分隔）'}
             onChange={e => updateField(field.fieldId, e.target.value)}
           />
-          {!disabled && (
-            <>
+          {!disabled && config?.isDemo && (
+            <details>
+              <summary className="dts-field-help">查找演示处理人</summary>
               <input
                 type="search"
                 className="dts-input"
@@ -460,10 +515,20 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
                   )
                 })}
               </div>
-            </>
+            </details>
           )}
         </div>
       )
+    }
+
+    if (field.control === 'boolean' && field.fieldId === 'bIsNoModify') {
+      return <select className="dts-select" aria-label="代码修改情况" disabled={disabled}
+        value={typeof val === 'boolean' ? String(val) : ''}
+        onChange={e => updateField(field.fieldId, e.target.value === 'true')}>
+        <option value="" disabled>请选择…</option>
+        <option value="false">有代码修改</option>
+        <option value="true">无需修改代码</option>
+      </select>
     }
 
     if (field.control === 'boolean') {
@@ -487,15 +552,15 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
         <div className="dts-radio-group" role="radiogroup" aria-label={field.label}>
           <label className="dts-radio-pill" data-active={val === true}>
             <input type="radio" name={field.fieldId} disabled={disabled} checked={val === true} onChange={() => updateField(field.fieldId, true)}/>
-            是 (true)
+            是
           </label>
           <label className="dts-radio-pill" data-active={val === false}>
             <input type="radio" name={field.fieldId} disabled={disabled} checked={val === false} onChange={() => updateField(field.fieldId, false)}/>
-            否 (false)
+            否
           </label>
           <label className="dts-radio-pill" data-active={val === null}>
             <input type="radio" name={field.fieldId} disabled={disabled} checked={val === null} onChange={() => updateField(field.fieldId, null)}/>
-            暂未指定 (null)
+            暂未指定
           </label>
         </div>
       )
@@ -522,7 +587,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
         >
           <option value="">请选择…</option>
           {field.options.map(opt => (
-            <option key={opt.key} value={opt.key}>{opt.label} ({opt.key})</option>
+            <option key={opt.key} value={opt.key}>{opt.label}</option>
           ))}
         </select>
       )
@@ -647,18 +712,18 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
 
   function renderFieldBlock(field: EvaluatedField) {
     const isHuman = isHumanReviewField(field.fieldId)
-    const humanState = isHuman ? humanReviewStatus(field.fieldId, values[field.fieldId], Boolean(confirmedFields[field.fieldId])) : null
+    const humanState = isHuman ? humanReviewStatus(field.fieldId, values[field.fieldId], Boolean(confirmedFields[field.fieldId]), templateBodies) : null
     const err = issueByField.get(field.fieldId)
-    const canConfirm = isHuman && hasSubstantiveContent(field.fieldId, values[field.fieldId])
+    const canConfirm = isHuman && hasSubstantiveContent(field.fieldId, values[field.fieldId], templateBodies)
+    const editable = config?.canEdit && !field.readonly && field.editable !== false && !savingDraft && !executing
     const showEvidenceBar = field.fieldId === 'sTestReport' && config?.currentNodeCode === 'DTS009' && selectedEvent?.eventNo === 'DTSE0910' && values.bIsNoModify === false
 
     return (
       <div key={field.fieldId} id={`dts-field-${field.fieldId}`} className="dts-field">
         <div className="dts-field-head">
-          <div className="dts-field-label">
-            <span>{field.label}</span>
+          <div className="dts-field-label" title={field.fieldId}>
+            <span>{displayFieldLabel(field)}</span>
             {field.required && <span className="req" title="远端必填">*</span>}
-            <code>{field.fieldId}</code>
           </div>
           <div className="dts-field-tools">
             {isHuman && humanState && (
@@ -669,14 +734,14 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
                 {HUMAN_REVIEW_LABELS[humanState]}
               </span>
             )}
-            {isHuman && config?.canEdit && (
+            {isHuman && editable && (
               <>
                 <button
                   type="button"
                   className="dts-copy-btn"
                   onClick={() => requestInsertTemplate(field.fieldId as HumanReviewFieldId)}
                 >
-                  <FilePlus2 size={12}/>插入模板
+                  <FilePlus2 size={12}/>内置提纲
                 </button>
                 <button
                   type="button"
@@ -691,6 +756,13 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
             )}
           </div>
         </div>
+
+        {field.fieldId === 'sTestReport' && field.control === 'richtext' && editable
+          && !config.isDemo && config.id === dtsNo && <DtsReferences
+            dtsNo={dtsNo} current={typeof values.sTestReport === 'string' ? values.sTestReport : ''}
+            disabled={savingDraft || executing || confirmOpen || loading}
+            onChange={value => updateField('sTestReport', value)}
+          />}
 
         {renderFieldControl(field)}
 
@@ -708,7 +780,20 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
     )
   }
 
-  const flowFields = evaluatedFields.filter(f => f.section === 'flow' && !f.hidden)
+  const visible = evaluatedFields.filter(f => !f.hidden && f.fieldId !== 'eventNo')
+  const flowFields = visible.filter(f => groupOf(f) === 'quick')
+  const incomplete = flowFields.some(f => f.required && !isFieldFilled(f, values[f.fieldId])) || !selectedEvent
+  const groups = (['dev', 'test'] as const).map(id => {
+    const fields = visible.filter(f => groupOf(f) === id)
+    const ordered = bodyIds.flatMap(key => fields.filter(f => f.fieldId === key))
+    return {
+      id, label: id === 'dev' ? '开发处理' : '测试与澄清',
+      fields: [...ordered, ...fields.filter(f => !ordered.includes(f))],
+      pending: fields.filter(f => isHumanReviewField(f.fieldId) && !confirmedFields[f.fieldId]).length,
+      errors: fields.filter(f => issueByField.has(f.fieldId)).length,
+    }
+  }).filter(g => g.fields.length)
+  const activeGroup = groups.find(g => g.id === page) ?? groups[0]
 
   return (
     <div className="dts-ws">
@@ -727,13 +812,16 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
             : draftMeta.applied ? <span className="dts-badge" data-tone="ok">已同步草稿</span> : null}
         </div>
         <div className="dts-ws-bar-right">
-          <button type="button" className="dts-op-btn" onClick={() => void loadConfig()} disabled={loading}>
+          <button type="button" className="dts-op-btn dts-focus-toggle" aria-pressed={focused} onClick={() => setFocused(!focused)}>
+            {focused ? '显示原单' : '专注填写'}
+          </button>
+          <button type="button" className="dts-op-btn" onClick={() => void loadConfig()} disabled={loading || dirty || savingDraft || executing} title={dirty ? '请先保存草稿，避免丢失修改' : undefined}>
             <RefreshCw size={13}/>刷新配置
           </button>
           <button
             type="button"
             className="dts-op-btn"
-            disabled={!config?.canEdit || savingDraft}
+            disabled={!config?.canEdit || loading || !!loadError || savingDraft || executing}
             onClick={() => void handleSaveDraft()}
           >
             <Save size={13}/>{savingDraft ? '保存中…' : '保存到 DTS 草稿'}
@@ -741,10 +829,10 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
           <button
             type="button"
             className="dts-op-btn primary"
-            disabled={!config?.canEdit || executing}
+            disabled={!config?.canEdit || loading || !!loadError || savingDraft || executing}
             onClick={handleNextStep}
           >
-            下一步<ArrowRight size={14}/>
+            核对走单<ArrowRight size={14}/>
           </button>
         </div>
       </header>
@@ -771,7 +859,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
       )}
 
       {!loading && config && (
-        <div className="dts-ws-split" ref={splitRef}>
+        <div className="dts-ws-split" data-focused={focused} ref={splitRef}>
           {/* Left Read-Only Reference Pane */}
           <aside
             className="dts-ws-ref"
@@ -924,7 +1012,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
                   <strong>已恢复草稿：</strong>{draftMeta.source}（{draftMeta.updatedAt}），请逐项核对内容。
                   {draftMeta.mismatchReason && <div>{draftMeta.mismatchReason}</div>}
                   {draftMeta.conflicts.length > 0 && (
-                    <div>以下字段远端初始值与草稿不一致，已优先展示草稿值，请核对：<code>{draftMeta.conflicts.join(', ')}</code></div>
+                    <div>以下字段与初始值不同，当前显示草稿内容，请核对{draftMeta.conflicts.join('、')}。</div>
                   )}
                 </div>
               </div>
@@ -936,51 +1024,57 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
               </div>
             )}
 
-            {/* Flow control block */}
-            <section className="dts-form-group">
-              <div className="dts-form-group-head">
-                <span><code>00</code>流转动作与处理人</span>
-                {selectedEvent && <span className="dts-badge" data-tone="accent">{selectedEvent.eventNo}</span>}
+            <section className="dts-quick">
+              <div className="dts-quick-head">
+                <strong>{quickOpen ? '流转信息' : [selectedEvent?.label.replace(/^DTSE\d+\s*·\s*/, ''), values.sHandlers,
+                  values.bIsNoModify === false ? '有代码修改' : values.bIsNoModify === true ? '无需修改代码' : ''].filter(Boolean).join(' · ')}</strong>
+                <button type="button" className="dts-copy-btn" aria-expanded={quickOpen}
+                  disabled={quickOpen && incomplete && config.canEdit} onClick={() => setQuickOpen(!quickOpen)}>
+                  {quickOpen ? config.canEdit ? '完成快填' : '收起' : '调整'}
+                </button>
               </div>
-              <div className="dts-form-group-body">
+              {quickOpen && <div className="dts-quick-grid">
                 <div className="dts-field" id="dts-field-eventNo">
                   <div className="dts-field-head">
                     <div className="dts-field-label">
-                      <span>处理方式</span><span className="req">*</span><code>eventNo</code>
+                      <span>处理方式</span><span className="req">*</span>
                     </div>
                   </div>
                   <select
                     className="dts-select"
-                    disabled={!config.canEdit || !config.events.length}
+                    disabled={!config.canEdit || !config.events.length || savingDraft || executing}
                     value={typeof values.eventNo === 'string' ? values.eventNo : ''}
                     onChange={e => updateField('eventNo', e.target.value)}
                   >
                     {config.events.map(ev => (
-                      <option key={ev.eventNo} value={ev.eventNo}>{ev.label} → {ev.targetNodeNo}</option>
+                      <option key={ev.eventNo} value={ev.eventNo}>{ev.label.replace(/^DTSE\d+\s*·\s*/, '')}</option>
                     ))}
                   </select>
+                  {issueByField.has('eventNo') && <p className="dts-field-err">{issueByField.get('eventNo')}</p>}
                 </div>
 
                 {flowFields.map(renderFieldBlock)}
-              </div>
+              </div>}
             </section>
-
-            {/* Dynamic field sections 01-05 */}
-            {SECTION_META.map(sec => {
-              const secFields = evaluatedFields.filter(f => f.section === sec.id && !f.hidden)
-              if (!secFields.length) return null
-              return (
-                <section key={sec.id} className="dts-form-group">
-                  <div className="dts-form-group-head">
-                    <span><code>{sec.code}</code>{sec.title}</span>
-                    <span className="dts-field-help">{secFields.filter(f => f.required).length} 项必填</span>
-                  </div>
-                  <div className="dts-form-group-body">
-                    {secFields.map(renderFieldBlock)}
-                  </div>
-                </section>
-              )
-            })}
+            <div className="dts-write-head">
+              <div className="dts-write-tabs" role="group" aria-label="走单正文">
+                {groups.map(g => <button type="button" key={g.id} aria-pressed={g === activeGroup} onClick={() => setPage(g.id)}>
+                  {g.label}
+                  {g.errors ? <small className="dts-field-err">{g.errors} 项待修正</small>
+                    : g.pending ? <small>{g.pending} 项待核对</small> : null}
+                </button>)}
+              </div>
+              {config.canEdit && <DtsTemplatePicker nodeCode={config.currentNodeCode} presets={presets}
+                disabled={savingDraft || executing} onApply={prefill}
+                onSave={items => {
+                  setPresets(items)
+                  setTemplateBodies(prev => collectBodies(items, prev))
+                  notify('本地模板已更新，选择模板即可预填空项。')
+                }}/>}
+            </div>
+            {groups.map(g => <section className="dts-write-fields" key={g.id} hidden={g !== activeGroup} aria-label={g.label}>
+              {g.fields.map(renderFieldBlock)}
+            </section>)}
           </section>
         </div>
       )}
@@ -1030,61 +1124,65 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
       {/* Confirmation preview modal before executeTicket */}
       {confirmOpen && config && serializedPreview && (
         <div className="dts-modal-backdrop" onClick={() => { if (!executing) setConfirmOpen(false) }}>
-          <div className="dts-modal" role="dialog" aria-modal="true" aria-label="确认走单" onClick={e => e.stopPropagation()}>
+          <div className="dts-modal dts-confirm" role="dialog" aria-modal="true" aria-label="确认走单" onClick={e => e.stopPropagation()}>
             <div className="dts-modal-head">
               <strong>确认走单 · {config.id}</strong>
-              <button type="button" className="work-icon" disabled={executing} onClick={() => setConfirmOpen(false)}><X size={17}/></button>
+              <button type="button" className="dts-copy-btn" aria-expanded={showRawPayload} onClick={() => setShowRawPayload(s => !s)}>
+                {showRawPayload ? '返回中文预览' : '查看提交 JSON'}
+              </button>
+              <button type="button" className="work-icon" aria-label="关闭确认走单" disabled={executing} onClick={() => setConfirmOpen(false)}><X size={17}/></button>
             </div>
-            <div className="dts-modal-body">
-              <dl className="dts-kv-grid" style={{ marginBottom: 0 }}>
-                <div><dt>单号</dt><dd><code>{config.id}</code></dd></div>
-                <div><dt>流转方向</dt><dd>{config.currentNodeCode} → {serializedPreview.targetNodeNo} ({selectedEvent?.targetNodeName})</dd></div>
-                <div>
-                  <dt>处理动作</dt>
-                  <dd>
-                    {selectedEvent?.label.startsWith(serializedPreview.eventNo)
-                      ? selectedEvent.label
-                      : <><code>{serializedPreview.eventNo}</code> · {selectedEvent?.label}</>}
-                  </dd>
-                </div>
-                <div><dt>下一步处理人</dt><dd>{String(values.sHandlers || '未指定')}</dd></div>
-                <div><dt>测试报告图片</dt><dd>{serializedPreview.reportImageCount} 张有效图片</dd></div>
-                <div><dt>附件清单</dt><dd>{serializedPreview.attachments.length ? serializedPreview.attachments.map(a => a.fileName).join('、') : '无'}</dd></div>
-              </dl>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <strong>字段提交与变更核对（{serializedPreview.changes.length} 项变更）</strong>
-                  <button type="button" className="dts-copy-btn" onClick={() => setShowRawPayload(s => !s)}>
-                    {showRawPayload ? '收起 JSON' : '查看提交 JSON'}
-                  </button>
-                </div>
-                <table className="dts-diff-table">
-                  <thead>
-                    <tr><th>字段</th><th>当前提交值（含 key 与名称）</th></tr>
-                  </thead>
-                  <tbody>
-                    {evaluatedFields.filter(f => !f.hidden && values[f.fieldId] !== undefined).map(field => (
-                      <tr key={field.fieldId}>
-                        <td>{field.label}<br/><code>{field.fieldId}</code></td>
-                        <td>{formatFieldDisplayValue(field, values[field.fieldId])}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {showRawPayload && (
-                <pre className="dts-pretext" style={{ padding: 12, background: '#f4f3ee', borderRadius: 10, maxHeight: 220, overflow: 'auto', fontSize: 12 }}>
-                  {JSON.stringify({
-                    eventNo: serializedPreview.eventNo,
-                    targetNodeNo: serializedPreview.targetNodeNo,
-                    dtsInfo: serializedPreview.dtsInfo,
-                  }, null, 2)}
-                </pre>
-              )}
+            <div className="dts-modal-body" key={showRawPayload ? 'raw' : 'preview'}>
+              {showRawPayload ? (
+                <pre className="dts-pretext dts-submit-json">{JSON.stringify({
+                  eventNo: serializedPreview.eventNo,
+                  expectedNodeNo: config.currentNodeCode,
+                  targetNodeNo: serializedPreview.targetNodeNo,
+                  dtsInfo: serializedPreview.dtsInfo,
+                }, null, 2)}</pre>
+              ) : <>
+                <dl className="dts-kv-grid">
+                  <div>
+                    <dt>流转方向</dt>
+                    <dd>{config.currentNodeName || config.currentNodeCode} → {selectedEvent?.targetNodeName || serializedPreview.targetNodeNo}</dd>
+                  </div>
+                  <div><dt>处理方式</dt><dd>{selectedEvent?.label.replace(/^DTSE\d+\s*·\s*/, '')}</dd></div>
+                  <div><dt>下一步处理人</dt><dd>{String(serializedPreview.dtsInfo.sHandlers || '未指定')}</dd></div>
+                </dl>
+                {[{ id: 'quick', label: '流转信息', fields: flowFields }, ...groups].map(group => {
+                  const fields = group.fields.filter(f => f.fieldId !== 'sHandlers' && Object.hasOwn(serializedPreview.dtsInfo, f.fieldId))
+                  if (!fields.length) return null
+                  return <section key={group.id}>
+                    <h3>{group.label}</h3>
+                    <dl className="dts-confirm-fields">
+                      {fields.map(field => {
+                        const id = field.fieldId
+                        const val = serializedPreview.dtsInfo[id]
+                        return <div key={id}>
+                          <dt>{displayFieldLabel(field)}
+                            {isHumanReviewField(id) && <small>
+                              {HUMAN_REVIEW_LABELS[humanReviewStatus(id, val, !!confirmedFields[id], templateBodies)]}
+                            </small>}
+                          </dt>
+                          <dd>
+                            {field.control === 'richtext' && typeof val === 'string'
+                              ? <SafeHtml html={val} dtsNo={dtsNo}/>
+                              : field.control === 'multiline' ? <pre className="dts-pretext">{String(val ?? '')}</pre>
+                              : field.control === 'attachment' && id === 'sAttachment'
+                                ? serializedPreview.attachments.length ? serializedPreview.attachments.map(file =>
+                                  <div key={file.fileUrl}>{file.fileName}{file.isTestReport && '（测试报告）'}</div>) : '无附件'
+                                : formatFieldDisplayValue(field, field.control === 'cascade' ? values[id] : val)}
+                            {id === 'sTestReport' && <div className="dts-field-help">截图 {serializedPreview.reportImageCount} 张</div>}
+                          </dd>
+                        </div>
+                      })}
+                    </dl>
+                  </section>
+                })}
+              </>}
             </div>
             <div className="dts-modal-foot">
+              <span className="dts-field-help">本次变更 {serializedPreview.changes.length} 项</span>
               <button type="button" className="dts-op-btn" disabled={executing} onClick={() => setConfirmOpen(false)}>返回修改</button>
               <button type="button" className="dts-op-btn primary" disabled={executing} onClick={() => void handleConfirmExecute()}>
                 <Check size={14}/>{executing ? '正在提交走单…' : (config.isDemo ? '确认走单（离线演示）' : '确认走单')}

@@ -1,5 +1,4 @@
 import json
-import os
 import tempfile
 import unittest
 import urllib.error
@@ -7,6 +6,7 @@ import urllib.request
 from contextlib import ExitStack
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -15,6 +15,11 @@ from bridge.service import create_app
 
 API = "/api/dts/tickets"
 HEADERS = {"X-Frontier": "dts"}
+
+
+def _dts_env(**values):
+    # Patching all of os.environ drops empty Git configuration values on Windows.
+    return patch("bridge.dts.service.os", SimpleNamespace(getenv=values.get))
 
 
 class _FakeHttpResponse:
@@ -47,18 +52,18 @@ class DtsBridgeTest(unittest.TestCase):
         return scope.enter_context(TestClient(app, base_url="http://127.0.0.1:8765"))
 
     def test_requires_configured_url_and_token(self):
-        with patch.dict(os.environ, {"DTS_MCP_URL": "", "DTS_MCP_X_AUTH_TOKEN": "", "DTS_MCP_COOKIE": ""}):
+        with _dts_env():
             client = self._client({})
             res = client.get(API)
             self.assertEqual(res.status_code, 503)
             self.assertIn("DTS_MCP_URL", res.json()["detail"])
 
-        with patch.dict(os.environ, {"DTS_MCP_URL": "file:///etc/passwd", "DTS_MCP_X_AUTH_TOKEN": "tok"}):
+        with _dts_env(DTS_MCP_URL="file:///etc/passwd", DTS_MCP_X_AUTH_TOKEN="tok"):
             client = self._client({})
             res = client.get(API)
             self.assertEqual(res.status_code, 503)
 
-        with patch.dict(os.environ, {"DTS_MCP_URL": "https://mcp.example.com/dts", "DTS_MCP_X_AUTH_TOKEN": ""}):
+        with _dts_env(DTS_MCP_URL="https://mcp.example.com/dts"):
             client = self._client({})
             res = client.get(API)
             self.assertEqual(res.status_code, 503)
@@ -90,7 +95,7 @@ class DtsBridgeTest(unittest.TestCase):
             return _FakeHttpResponse(payload)
 
         config = {"dts": {"url": "https://mcp.example.com/dts", "token": "cfg-token", "cookie": "sid=1"}}
-        with patch.dict(os.environ, {"DTS_MCP_URL": "", "DTS_MCP_X_AUTH_TOKEN": "", "DTS_MCP_COOKIE": ""}):
+        with _dts_env(DTS_MCP_URL="", DTS_MCP_X_AUTH_TOKEN="", DTS_MCP_COOKIE=""):
             client = self._client(config)
             with patch.object(urllib.request, "urlopen", side_effect=fake_urlopen):
                 res = client.get(API, params={"filter": "myTodos", "page": 1, "page_size": 10})
@@ -106,7 +111,7 @@ class DtsBridgeTest(unittest.TestCase):
 
         # SSE-formatted MCP response + env override
         sse_body = "event: message\ndata: " + payload + "\n\n"
-        with patch.dict(os.environ, {"DTS_MCP_URL": "https://env.example.com/dts", "DTS_MCP_X_AUTH_TOKEN": "env-token"}):
+        with _dts_env(DTS_MCP_URL="https://env.example.com/dts", DTS_MCP_X_AUTH_TOKEN="env-token"):
             client = self._client(config)
             with patch.object(urllib.request, "urlopen", return_value=_FakeHttpResponse(sse_body)) as mock_open:
                 res = client.get(API)
@@ -154,7 +159,7 @@ class DtsBridgeTest(unittest.TestCase):
             return _FakeHttpResponse(_mcp_wrap({}))
 
         config = {"dts": {"url": "https://mcp.example.com/dts", "file_base_url": "https://files.example.com", "token": "tok"}}
-        with patch.dict(os.environ, {"DTS_MCP_URL": "", "DTS_FILE_BASE_URL": "", "DTS_MCP_X_AUTH_TOKEN": ""}):
+        with _dts_env():
             client = self._client(config)
             with patch.object(urllib.request, "urlopen", side_effect=fake_urlopen):
                 # Detail & transition config
@@ -219,7 +224,7 @@ class DtsBridgeTest(unittest.TestCase):
 
     def test_validates_query_and_maps_upstream_errors(self):
         config = {"dts": {"url": "https://mcp.example.com/dts", "token": "tok"}}
-        with patch.dict(os.environ, {"DTS_MCP_URL": "", "DTS_MCP_X_AUTH_TOKEN": ""}):
+        with _dts_env():
             client = self._client(config)
             self.assertEqual(client.get(API, params={"filter": "invalid"}).status_code, 422)
             err = urllib.error.HTTPError("https://mcp.example.com/dts", 500, "err", {}, BytesIO(b""))

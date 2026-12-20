@@ -11,6 +11,9 @@ export interface DtStats {
   total: number
   verdict?: 'PASS' | 'BLOCK' | 'ERROR'
   commit_sha?: string
+  exit_code?: number | null
+  workspace_dirty?: boolean | null
+  coverage?: { R2?: string; R3?: string }
 }
 
 export interface DtRunSummary {
@@ -32,8 +35,33 @@ export interface DtRun extends DtRunSummary {
 }
 
 export interface DtSnapshot {
-  projects: Record<string, { available: boolean; host: string }>
+  projects: Record<string, { available: boolean; host: string; busy?: boolean }>
   runs: DtRunSummary[]
+}
+
+export interface ReviewDtResult {
+  eligible: boolean
+  match: { id: string; verified: boolean; stats: DtStats } | null
+}
+
+const reviewPath = (id: string) => '/by-review/' + encodeURIComponent(id)
+
+export function fetchReviewDt(id: string) {
+  return dtRequest<ReviewDtResult>(reviewPath(id))
+}
+
+export function startDt(input: { project: string; branch: string; task_id: string } | { review_id: string }) {
+  return 'review_id' in input
+    ? dtRequest<{ id: string }>(reviewPath(input.review_id), {})
+    : dtRequest<{ id: string }>('', input)
+}
+
+export function dtRerun(report: DtGateReport, projects: DtSnapshot['projects']) {
+  const { project, branch, task_id } = report
+  const original = projects[project]
+  if (!original?.available) return { hint: `原项目 ${project} 未配置远端 DT 环境，无法重跑。` }
+  if (original.busy) return { hint: '该远端工作区已有 DT 在执行，请等待完成后重试。' }
+  return { hint: '', input: { project, branch, task_id } }
 }
 
 export async function dtRequest<T>(path = '', body?: object): Promise<T> {
@@ -102,8 +130,8 @@ export function useDt() {
     return () => window.clearInterval(timer)
   }, [online, refresh])
 
-  const launch = useCallback(async (payload: { project: string; branch: string; task_id: string }) => {
-    const { id } = await dtRequest<{ id: string }>('', payload)
+  const launch = useCallback(async (payload: Parameters<typeof startDt>[0]) => {
+    const { id } = await startDt(payload)
     await refresh()
     location.hash = 'dt/' + id
     return id

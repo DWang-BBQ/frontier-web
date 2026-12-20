@@ -7,7 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from fastapi import HTTPException
 
+from bridge.dt import coverage
 from bridge.dt import runner as dt_runner
 from bridge.dt import service as dt_service
 from bridge.service import create_app
@@ -36,6 +38,99 @@ GTEST = {
         ],
     }],
 }
+
+
+def one_test(**changes):
+    case = dict(name="Gain", status="RUN", result="COMPLETED", time="0.523s", file="src/rf_test.cc", line=81)
+    case.update(changes)
+    return {"tests": 1, "failures": 0, "testsuites": [
+        {"name": "Radio", "tests": 1, "time": "0.55s", "testsuite": [case]},
+    ]}
+
+
+def parse(data, **kwargs):
+    return dt_runner.parse_gtest_report(
+        json.dumps(data), run_id="dt-test", project=PROJECT, branch="main",
+        commit_sha="a" * 40, task_id="", started=10, duration_ms=700, logs=[], **kwargs,
+    )
+
+
+class DtGateTest(unittest.TestCase):
+    def test_all_skipped_or_disabled_is_not_a_pass(self):
+        for case in (dict(result="SKIPPED"), dict(result="SUPPRESSED", status="NOTRUN")):
+            with self.subTest(case=case):
+                report = parse(one_test(**case))
+                self.assertEqual(report["verdict"], "BLOCK")
+                self.assertEqual(report["suites"][0]["skipped"], 1)
+                self.assertFalse(report["rules"][0]["passed"])
+
+    def test_incomplete_or_inconsistent_reports_cannot_pass(self):
+        for bad in (one_test(status=None), one_test(result="UNKNOWN"), dict(one_test(), tests=2),
+                    dict(one_test(), failures=1), dict(one_test(), errors=1),
+                    {"testsuites": [{"name": "summary", "tests": 1}]}, {"testsuites": []}):
+            with self.subTest(data=bad), self.assertRaises(ValueError):
+                parse(bad)
+
+    def test_keeps_gtest_duration_and_source_and_does_not_invent_coverage(self):
+        report = parse(one_test())
+        self.assertEqual(report["verdict"], "PASS")
+        self.assertEqual(report["suites"][0]["duration_ms"], 550)
+        case = report["cases"][0]
+        self.assertEqual((case["duration_ms"], case["file"], case["line"]), (523, "src/rf_test.cc", 81))
+        self.assertEqual([r["passed"] for r in report["rules"] if r["id"] in ("R2", "R3")], [None, None])
+        self.assertEqual(parse(one_test(file=None))["cases"][0]["file"], "")
+
+    def test_workspace_lock_precedes_cleanup_and_commit_is_pinned(self):
+        script = dt_runner.build_script("/usr1/remote repo", "main", "/tmp/report.json", commit_sha="a" * 40)
+        self.assertLess(script.index("flock -n"), script.index("rm -rf build"))
+        self.assertIn('test "$(git rev-parse HEAD)" = ' + "a" * 40, script)
+        self.assertLess(script.index("check_revision;"), script.index("rm -rf build"))
+        self.assertGreater(script.rindex("check_revision;"), script.index("--gtest_output"))
+        self.assertNotIn("git checkout", script)
+
+    def test_remote_exit_code_survives_successful_report_read(self):
+        for code, data, dirty, verdict in (
+            (0, one_test(), False, "PASS"), (139, one_test(), False, "BLOCK"),
+            (1, one_test(), False, "BLOCK"), (0, one_test(), True, "BLOCK"), (1, GTEST, False, "BLOCK"),
+        ):
+            replies = [
+                (0, "commit=" + "a" * 40, "", []),
+                (code, dt_runner.DIRTY_MARKER if dirty else "", "", []),
+                (0, json.dumps(data), "", []),
+            ]
+            with self.subTest(code=code, dirty=dirty), patch.object(dt_runner, "remote_capture", side_effect=replies):
+                report = asyncio.run(dt_runner.run_remote_dt("test@stub", "/repo", "main", "dt-example"))
+                self.assertEqual(report["exit_code"], code)
+                self.assertEqual(report["workspace_dirty"], dirty)
+                self.assertEqual(report["verdict"], verdict)
+                if data is GTEST:
+                    self.assertIn("expected 1", report["cases"][1]["actual"])
+
+    def test_commit_mismatch_and_version_drift_stop_the_run(self):
+        head = (0, "commit=" + "a" * 40, "", [])
+        for ref, replies in (("b" * 40, [head]), ("main", [head, (76, "", "远端分支或提交已变化。", [])])):
+            with patch.object(dt_runner, "remote_capture", side_effect=replies) as capture:
+                with self.assertRaisesRegex(ValueError, "不一致"):
+                    asyncio.run(dt_runner.run_remote_dt("test@stub", "/repo", ref, "dt-test"))
+                self.assertEqual(capture.await_count, len(replies))
+
+    def test_coverage_adapter_is_optional_and_checks_run_and_commit(self):
+        report = parse(one_test())
+        remote = {"host": "test@stub", "code_root": "/repo"}
+        asyncio.run(coverage.attach(report, remote, None))
+        self.assertEqual(report["coverage"], [])
+        rules = [dict(r, actual="78%", threshold="≥ 80%", blocking=True, passed=False)
+                 for r in coverage.uncollected_rules()]
+        for uid, sha in (("dt-other", report["commit_sha"]), (report["id"], "b" * 40)):
+            with patch.object(coverage, "collect", return_value=coverage.CoverageResult(uid, sha, [{}], rules)):
+                with self.assertRaisesRegex(ValueError, "不一致"):
+                    asyncio.run(coverage.attach(report, remote, None))
+                self.assertEqual(report["coverage"], [])
+        result = coverage.CoverageResult(report["id"], report["commit_sha"], [{"file": "rf.c"}], rules)
+        with patch.object(coverage, "collect", return_value=result):
+            asyncio.run(coverage.attach(report, remote, None))
+        self.assertEqual(report["verdict"], "BLOCK")
+        self.assertEqual(report["coverage"], result.files)
 
 
 class DtBridgeTest(unittest.TestCase):
@@ -128,6 +223,36 @@ class DtBridgeTest(unittest.TestCase):
         self.assertEqual(detail["report"]["task_id"], "ISS-048")
         self.assertEqual(detail["report"]["verdict"], "BLOCK")
         self.assertEqual(detail["stats"]["total"], 2)
+
+    def test_lock_is_per_workspace_and_cancel_always_releases_it(self):
+        async def hold(*args):
+            await asyncio.Event().wait()
+
+        async def run():
+            remotes = self.config["dt"]
+            remotes["alias"] = dict(remotes[PROJECT], code_root="/usr1/code/./")
+            remotes["independent"] = dict(remotes[PROJECT], code_root="/usr1/other")
+            store = dt_service.DtStore(self.root / ".dt-concurrency", self.config)
+            self.addCleanup(store.close)
+            body = dt_service.StartDt(project=PROJECT, branch="main")
+            first = await store.launch(body)
+            with self.assertRaises(HTTPException) as caught:
+                await store.launch(dt_service.StartDt(project="alias", branch="main"))
+            self.assertEqual(caught.exception.status_code, 409)
+            self.assertTrue(store.snapshot()["projects"]["alias"]["busy"])
+            other = await store.launch(dt_service.StartDt(project="independent", branch="main"))
+            await store.cancel(first["id"])  # before the task runs
+            self.assertEqual(store.get(first["id"])["status"], "cancelled")
+            self.assertFalse(store.snapshot()["projects"][PROJECT]["busy"])
+            self.assertTrue(store.snapshot()["projects"]["independent"]["busy"])
+            await store.cancel(other["id"])  # while running
+            again = await store.launch(body)
+            await store.cancel(again["id"])
+            self.assertFalse(store.busy)
+            self.assertFalse(store.jobs)
+
+        with patch.object(dt_runner, "run_remote_dt", hold):
+            asyncio.run(run())
 
     def test_restart_marks_interrupted_dt_run_failed(self):
         store = dt_service.DtStore(self.root / ".dt-restart", self.config)
