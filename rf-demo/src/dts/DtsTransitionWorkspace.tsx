@@ -5,12 +5,15 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { executeDtsTicket, fetchDtsDetail, fetchDtsTransitionConfig, saveDtsDraft } from './api'
 import { DtsRichTextEditor } from './DtsRichTextEditor'
+import { dtsReferences } from '../dt/evidence'
+import type { DtRunSummary } from '../dt/api'
+import type { Snapshot as ReviewSnapshot } from '../review/model'
 import {
   evaluateFields, formatFieldDisplayValue, mergeDraftValues, serializeDtsPayload, validateTransition,
   type EvaluatedField, type ValidationIssue,
 } from './engine'
 import { DEMO_HANDLER_DIRECTORY, OFFLINE_DTS_TICKETS } from './fixtures'
-import { extractLogLinks, htmlToPreviewHtml, parseMrLinks } from './html'
+import { extractLogLinks, htmlToPreviewHtml, parseMrLinks, textParagraph } from './html'
 import {
   checkTestEvidence, DTS_TEMPLATES, hasSubstantiveContent, HUMAN_REVIEW_LABELS,
   humanReviewStatus, isHumanReviewField, type HumanReviewFieldId,
@@ -23,6 +26,8 @@ import './dts.css'
 
 interface Props {
   dtsNo: string
+  reviews?: ReviewSnapshot
+  dtRuns?: DtRunSummary[]
   copy: (text: string, message?: string) => void
   notify: (message: string) => void
   onBack: () => void
@@ -112,11 +117,15 @@ function CascadeControl({
   )
 }
 
-export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSaveDraft, onAfterExecute }: Props) {
+export function DtsTransitionWorkspace({ dtsNo, reviews, dtRuns, copy, notify, onBack, onAfterSaveDraft, onAfterExecute }: Props) {
   const [config, setConfig] = useState<DtsTransitionConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [values, setValues] = useState<Record<string, unknown>>({})
+  const references = useMemo(() => {
+    if (config?.isDemo || config?.id !== dtsNo || !reviews || !dtRuns) return []
+    return dtsReferences(dtsNo, reviews, dtRuns)
+  }, [config?.isDemo, config?.id, dtsNo, reviews, dtRuns])
   const [confirmedFields, setConfirmedFields] = useState<Record<string, boolean>>({})
   const [dirty, setDirty] = useState(false)
   const [draftMeta, setDraftMeta] = useState<{ applied: boolean; source: string; updatedAt: string; conflicts: string[]; mismatchReason: string }>({
@@ -691,6 +700,22 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
             )}
           </div>
         </div>
+
+        {field.fieldId === 'sTestReport' && field.control === 'richtext' && config?.canEdit && !field.readonly
+          && references.map(ref => {
+            const current = typeof values.sTestReport === 'string' ? values.sTestReport : ''
+            const paragraph = textParagraph(ref.text)
+            const inserted = current.includes(paragraph)
+            return <details key={ref.id} className="dts-field-help dts-evidence">
+              <summary>引用同版本自验结果 · {ref.label}</summary>
+              <p>{ref.text}</p>
+              <p>来自本机报告快照，请核对 MR 最新版本。摘要不能替代截图或测试文档。</p>
+              <button className="dts-copy-btn" type="button" disabled={inserted || savingDraft || executing}
+                onClick={() => updateField('sTestReport', current + paragraph)}>
+                {inserted ? '已追加' : '追加到报告末尾'}
+              </button>
+            </details>
+          })}
 
         {renderFieldControl(field)}
 

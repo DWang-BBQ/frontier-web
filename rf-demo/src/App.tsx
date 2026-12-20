@@ -24,6 +24,7 @@ import { useSdd } from './sdd/api'
 import { GraphifyList, GraphifyPage } from './graphify/GraphifyPage'
 import { useGraphify } from './graphify/api'
 import { DtList, DtPage } from './dt/DtPage'
+import { useDt } from './dt/api'
 import { loadDtReports, type DtGateReport } from './dt/model'
 import { mergeDtsTasks, useDtsTickets } from './dts/api'
 import { DtsDetailDrawer } from './dts/DtsDetailDrawer'
@@ -88,6 +89,7 @@ export default function App() {
   const [seed] = useState(initial)
   const [page, setPage] = useState(currentPage)
   const reviews = useReviews()
+  const dt = useDt()
   const sdd = useSdd()
   const graphify = useGraphify()
   const [reviewId, setReviewId] = useState(currentReview)
@@ -379,10 +381,10 @@ export default function App() {
           {page === 'dashboard' ? <Dashboard runs={runs} open={openRun} showPa={showPa} more={() => go('runs')}/> :
             <><SddList runs={sdd.data?.runs??[]} center/><ReviewList runs={reviews.data?.runs??[]} center/><DtList reports={dtReports} center/><GraphifyList runs={graphify.data?.runs??[]} center/><RunTable runs={runs} open={openRun}/></>}
         </>}
-        {page==='review'&&<ReviewPage key={reviewId+initialTask} id={reviewId} service={reviews} tasks={tasks} initial={initialTask} copy={copy}/>}
+        {page==='review'&&<ReviewPage key={reviewId+initialTask} id={reviewId} service={reviews} dt={dt} tasks={tasks} initial={initialTask} copy={copy}/>}
         {page==='sdd'&&<SddPage key={sddId+initialTask} id={sddId} service={sdd} tasks={tasks} initial={initialTask} copy={copy}/>}
         {page==='graphify'&&<GraphifyPage key={graphifyId+initialTask} id={graphifyId} service={graphify} tasks={tasks} initial={initialTask} copy={copy} visit={go}/>}
-        {page==='dt'&&<DtPage key={initialTask} id={dtId} tasks={tasks} initial={initialTask} copy={copy} visit={go} reports={dtReports} onSaveReports={setDtReports}/>}
+        {page==='dt'&&<DtPage key={initialTask} id={dtId} dt={dt} tasks={tasks} initial={initialTask} copy={copy} visit={go} reports={dtReports} onSaveReports={setDtReports}/>}
         {page === 'fir' &&
           <FvtoolPage studio={firStudio} initialTaps={taps} copy={copy} notify={notify}
             onNavigate={studio => {
@@ -400,6 +402,8 @@ export default function App() {
           <DtsTransitionWorkspace
             key={dtsTransitionId}
             dtsNo={dtsTransitionId}
+            reviews={reviews.online ? reviews.data : undefined}
+            dtRuns={dt.online ? dt.data?.runs : undefined}
             copy={copy}
             notify={notify}
             onBack={leaveDtsTransition}

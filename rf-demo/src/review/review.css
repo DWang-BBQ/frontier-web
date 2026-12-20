@@ -55,6 +55,11 @@
 .rv-toolbar {gap:20px;justify-content:flex-end;min-height:30px;color:var(--soft-ink);font-size:13px;margin:2px 0 clamp(25px,4.7dvh,60px)}
 .rv-toolbar>a {margin-right:auto}
 .rv-toolbar>span {color:var(--gray);font-size:12px}
+.rv-dt {display:flex;align-items:center;gap:9px 16px;flex-wrap:wrap;font-size:13px;color:var(--gray);border-bottom:1px solid var(--rule);padding-bottom:12px;margin-bottom:20px}
+.rv-dt a {display:inline-flex;align-items:center;gap:4px}
+.rv-dt button {margin-left:auto}
+.rv-dt button:not(:disabled),.rv-dt a,.rv-dt [role=alert] {color:var(--accent)}
+.rv-dt [role=alert] {width:100%}
 .rv-toolbar details {position:relative}
 .rv-toolbar details>div {position:absolute;top:34px;right:0;z-index:2;box-shadow:0 7px 28px #29291712;padding:6px;background:white;border:1px solid var(--rule);border-radius:12px}
 .rv-toolbar details a {display:block;padding:8px 11px;white-space:nowrap}

@@ -108,7 +108,11 @@ async def metadata(cfg, project, iid):
         base, head = refs["base_sha"], refs["head_sha"]
         if not (SHA.fullmatch(base) and SHA.fullmatch(head)) or str(mr.get("iid", iid)) != str(iid):
             raise ValueError()
-        return base, head, str(mr.get("title") or f"MR !{iid}")
+        # Consume an explicit issue number when available. DTS MCP owns the
+        # actual association; do not infer it from the MR title or description.
+        issue = mr.get("issue")
+        task = issue.strip() if isinstance(issue, str) and re.fullmatch(r"DTS[0-9]{1,37}", issue.strip()) else ""
+        return base, head, str(mr.get("title") or f"MR !{iid}"), task
     except (ValueError, TypeError, KeyError, OSError, RuntimeError, TimeoutError) as exc:
         raise ValueError("无法读取 MR 版本，请核对 CodeHub CLI 登录、项目、编号和 diff_refs。") from exc
 

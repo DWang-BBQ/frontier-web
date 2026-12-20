@@ -99,14 +99,15 @@ class Reviews:
             cfg.check()
             if not self.has_cli or body.backend not in self.agents:
                 raise ValueError("本机缺少 codehub-cli 或所选 Agent。")
-            base, head, title = await runner.metadata(cfg, project, iid)
+            base, head, title, issue = await runner.metadata(cfg, project, iid)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        task_id = body.task_id or issue
         key = hashlib.sha256(json.dumps([self.host, project, iid, base, head, body.backend,
                                          asdict(cfg)], sort_keys=True).encode()).hexdigest()
         previous = None
         for entry in self.all():
-            if entry["key"] == key and not previous:
+            if entry["key"] == key and entry.get("task", "") == task_id and not previous:
                 previous = entry
             if (entry["project"] == project and entry["iid"] == iid
                     and entry["status"] in {"completed", "partial"} and not entry.get("stale")
@@ -114,6 +115,9 @@ class Reviews:
                 self.save(entry, stale=True)
         if previous and (previous["status"] == "running" or
                          previous["status"] == "completed" and not previous.get("stale")):
+            # Older rows have no explicit host. The matching cache key includes it.
+            if not previous.get("host"):
+                self.save(previous, host=self.host)
             return {"id": previous["id"]}
         uid = uuid.uuid4().hex
         folder = self.home / uid
@@ -124,8 +128,8 @@ class Reviews:
             if state.is_file():
                 shutil.copyfile(state, folder / "state.json")
                 resume = True
-        run = dict(id=uid, key=key, iid=iid, project=project, title=title, head=head, base=base,
-                   backend=body.backend, profile=cfg.profile, task=body.task_id, started=now(),
+        run = dict(id=uid, key=key, host=self.host, iid=iid, project=project, title=title, head=head, base=base,
+                   backend=body.backend, profile=cfg.profile, task=task_id, started=now(),
                    status="running", stage="恢复检视" if resume else "读取变更与项目上下文",
                    logs=["恢复检视" if resume else "读取变更与项目上下文"], files=[], issueCount=0, behaviorCount=0)
         self.save(run)

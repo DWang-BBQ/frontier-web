@@ -7,10 +7,10 @@ import type { WorkbenchTask } from '../data'
 import { saveFile } from '../reports'
 import { LaunchComposer } from '../ComposerFrame'
 import { DtGateTrace } from './DtGateTrace'
-import { useDt, type DtRunSummary } from './api'
+import { dtRerun, type DtService, type DtRunSummary, type DtSnapshot } from './api'
 import {
   KIND_LABELS, STATUS_LABELS, SUITE_LABELS, VERDICT_LABELS,
-  evaluateGate, loadDtReports, renderDtMarkdown, reproCommand,
+  caseLocation, dtRevision, evaluateGate, isLegacyPass, loadDtReports, renderDtMarkdown, reproCommand, ruleOutcome,
   sampleBlockedDt, samplePassedDt, saveDtReports,
   type DtCaseResult, type DtGateReport,
 } from './model'
@@ -28,15 +28,16 @@ export function DtList({ reports, center = false }: { reports: DtGateReport[]; c
     </header>
     {reports.slice(0, all ? undefined : limit).map(r => {
       const stats = evaluateGate(r.cases, r.coverage, r.rules, r.suites)
+      const legacy = isLegacyPass(r)
       return <a key={r.id} href={'#dt/' + r.id}>
-        {r.verdict === 'PASS' ? <ShieldCheck size={16}/> : <ShieldAlert size={16}/>}
+        {!legacy && r.verdict === 'PASS' ? <ShieldCheck size={16}/> : <ShieldAlert size={16}/>}
         <code>{r.task_id || r.id}</code>
         <span>
           {r.title}
-          <small>{r.branch} · {r.chips.join(' / ')} · {r.coverage.length ? `分支覆盖 ${stats.branchPct}%` : '覆盖率未采集'}</small>
+          <small>{r.project} · {dtRevision(r)} · {r.chips.join(' / ')} · {r.coverage.length ? `分支覆盖 ${stats.branchPct}%` : '覆盖率未采集'}</small>
         </span>
-        <span data-verdict={r.verdict}>
-          {VERDICT_LABELS[r.verdict]} · {stats.passed}/{stats.total}
+        <span data-verdict={legacy ? undefined : r.verdict}>
+          {legacy ? '旧版未核验' : VERDICT_LABELS[r.verdict]} · {stats.passed}/{stats.total}
         </span>
         <time>{new Date(r.started).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
         <ChevronRight size={15}/>
@@ -48,7 +49,7 @@ export function DtList({ reports, center = false }: { reports: DtGateReport[]; c
 interface StartProps {
   tasks: WorkbenchTask[]
   initial: string
-  projects: Record<string, { available: boolean; host: string }>
+  projects: DtSnapshot['projects']
   project: string
   onSelectProject: (next: string) => void
   online: boolean
@@ -64,25 +65,26 @@ function StartDt({
   tasks, initial, projects, project, onSelectProject, online, loading,
   reports, activeRuns, onLaunch, launching, launchError,
 }: StartProps) {
-  const [ticket, setTicket] = useState(initial || tasks[2]?.id || '')
-  const [branch, setBranch] = useState(() => initial === 'ISS-048' || (!initial && tasks[2]?.id === 'ISS-048') ? 'fix/dpd-timeout' : 'feature/rf-dt-gate')
+  const [ticket, setTicket] = useState(initial)
+  const [branch, setBranch] = useState('')
 
   const selectedTask = tasks.find(t => t.id === ticket)
   const projectEntries = Object.entries(projects)
   const selectedRemote = project ? projects[project] : undefined
-  const canLaunch = Boolean(branch.trim() && !launching && selectedRemote?.available)
+  const canLaunch = Boolean(online && branch.trim() && !launching && selectedRemote?.available && !selectedRemote.busy)
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (!branch.trim() || launching) return
+    if (!canLaunch) return
     await onLaunch({ project, branch: branch.trim(), task_id: selectedTask?.id || '' })
   }
 
-  const hintText = !online && !loading
+  const hintText = loading ? '正在连接本地 DT 服务…' : !online
     ? '未连接本地 bridge 服务，请先启动 python -m bridge.service（可先查看下方示例门禁报告）。'
     : !selectedRemote?.available
       ? '当前 review.local.json 尚未配置远端 Linux DT 环境（dt.<project>），可先查看下方示例门禁报告。'
-      : `DT 将在远端 Linux（${selectedRemote.host}）clean build 并执行 taihang_test。`
+      : selectedRemote.busy ? '该远端工作区已有 DT 在执行，请等待完成后重试。'
+      : `在 ${selectedRemote.host} 清理构建目录并执行 taihang_test。请填远端当前分支或完整提交 SHA，工作台不会切换分支。`
 
   return <div className="dt rf-launch-page">
     <header className="workflow-lead">
@@ -97,7 +99,7 @@ function StartDt({
       <LaunchComposer icon={<GitBranch size={18}/>} action={launching ? '执行中…' : '执行 DT'} disabled={!canLaunch}>
         <input type="text" aria-label="测试分支或提交" value={branch}
           onChange={e => setBranch(e.target.value)}
-          placeholder="输入待检分支或提交，如 fix/dpd-timeout"/>
+          placeholder="输入远端当前分支或 40 位提交 SHA"/>
       </LaunchComposer>
       {launchError && <p className="dt-hint bad-text">{launchError}</p>}
       <div className="rf-launch-tools">
@@ -114,13 +116,7 @@ function StartDt({
         <label className="rf-option">
           <Hash size={15}/>{ticket || '关联 PR / DTS'}
           <ChevronDown size={13}/>
-          <select aria-label="关联 PR / DTS" value={ticket} onChange={e => {
-            const next = e.target.value
-            setTicket(next)
-            if (next === 'ISS-048') setBranch('fix/dpd-timeout')
-            else if (next === 'REQ-019') setBranch('feat/pimc-ipc-conflict')
-            else if (next === 'REQ-012') setBranch('feat/gan-100m-dpd')
-          }}>
+          <select aria-label="关联 PR / DTS" value={ticket} onChange={e => setTicket(e.target.value)}>
             <option value="">不关联</option>
             {tasks.map(t => <option key={t.id} value={t.id}>{t.id} · {t.title}</option>)}
           </select>
@@ -129,7 +125,7 @@ function StartDt({
     </form>
 
     <p className="dt-hint">
-      {selectedRemote?.available ? <CircleCheck size={14}/> : <CircleAlert size={14}/>}
+      {online && selectedRemote?.available && !selectedRemote.busy ? <CircleCheck size={14}/> : <CircleAlert size={14}/>}
       {hintText}
     </p>
 
@@ -143,7 +139,7 @@ function StartDt({
           <small>{run.error || run.stage}</small>
         </span>
         <span data-verdict={run.status === 'failed' ? 'BLOCK' : undefined}>
-          {run.status === 'running' ? '执行中' : run.status === 'cancelled' ? '已停止' : '执行失败'}
+          {run.status === 'running' ? '执行中' : run.status === 'cancelled' ? '已停止' : run.status === 'completed' ? '等待同步' : '执行失败'}
         </span>
         <time>{new Date(run.started).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
         <ChevronRight size={15}/>
@@ -172,6 +168,8 @@ interface ReportProps {
   demoPassed: boolean
   onToggleDemoState: () => void
   onRerun: () => void
+  rerunHint: string
+  launchError: string
   copy: (v: string, msg?: string) => void
   visit: (page: 'review' | 'graphify', taskId: string) => void
 }
@@ -204,7 +202,8 @@ function FailedCase({ item, initial, report, copy, visit, onCoverage }: Pick<Rep
 }) {
   const [open, setOpen] = useState(initial)
   const [steps, setSteps] = useState(false)
-  const location = item.line > 0 ? item.file + ':' + item.line : item.file
+  const location = caseLocation(item)
+  const command = reproCommand(report, item)
   const hasGap = report.coverage.some(f => f.file === item.file && f.missing_branches.length > 0)
   return <article className="dt-failure">
     <div className="dt-failure-head">
@@ -213,9 +212,9 @@ function FailedCase({ item, initial, report, copy, visit, onCoverage }: Pick<Rep
         <strong>{item.title}</strong>
         <ChevronDown size={14}/>
       </button>
-      <button type="button" className="dt-path-btn" title="复制文件位置" onClick={() => copy(location, '已复制文件位置')}>
+      {location && <button type="button" className="dt-path-btn" title="复制文件位置" onClick={() => copy(location, '已复制文件位置')}>
         <code>{location}</code><Copy size={12}/>
-      </button>
+      </button>}
     </div>
     {open && <div className="dt-failure-body">
       <div className="dt-failure-meta">
@@ -230,9 +229,9 @@ function FailedCase({ item, initial, report, copy, visit, onCoverage }: Pick<Rep
       </div>
       {item.log_excerpt && <CaseEvidence log={item.log_excerpt}/>}
       <div className="dt-failure-actions">
-        <button type="button" className="primary" onClick={() => copy(reproCommand(report, item), '已复制单用例复现命令')}>
+        {command && <button type="button" className="primary" onClick={() => copy(command, '已复制单用例复现命令')}>
           <Terminal size={14}/>复制复现命令
-        </button>
+        </button>}
         <button type="button" aria-expanded={steps} onClick={() => setSteps(!steps)}>测试步骤<ChevronDown size={13}/></button>
         {report.id === 'example'
           ? <a href="#graphify/example">查看影响范围<ArrowUpRight size={13}/></a>
@@ -250,7 +249,7 @@ function FailedCase({ item, initial, report, copy, visit, onCoverage }: Pick<Rep
   </article>
 }
 
-function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, copy, visit }: ReportProps) {
+function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, rerunHint, launchError, copy, visit }: ReportProps) {
   const stats = useMemo(() => evaluateGate(report.cases, report.coverage, report.rules, report.suites), [report])
   const failedCases = useMemo(() => report.cases.filter(c => c.status === 'failed'), [report.cases])
   const skippedCases = useMemo(() => report.cases.filter(c => c.status === 'skipped'), [report.cases])
@@ -281,7 +280,8 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
     )
   }, [report.logs, logLevel, logQuery])
 
-  const blocked = report.verdict !== 'PASS'
+  const legacy = isLegacyPass(report)
+  const blocked = legacy || report.verdict !== 'PASS'
   function showCoverage() {
     setTab('suites')
     requestAnimationFrame(() => coverageSection.current?.scrollIntoView({ block: 'start' }))
@@ -293,7 +293,7 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
       <span>{demo ? '离线示例' : '远端 DT'}</span>
       {demo ? <button type="button" onClick={onToggleDemoState}>
         <RotateCcw size={13}/>{demoPassed ? '查看阻断示例' : '查看修复后'}
-      </button> : <button type="button" onClick={onRerun}><RotateCcw size={13}/>重新执行</button>}
+      </button> : <button type="button" disabled={!!rerunHint} onClick={onRerun}><RotateCcw size={13}/>重新执行</button>}
       <details className="dt-menu">
         <summary><Download size={14}/>导出<ChevronDown size={12}/></summary>
         <div>
@@ -303,16 +303,17 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
       </details>
     </div>
 
-    <header className="dt-hero" data-verdict={report.verdict}>
+    {!demo && (rerunHint || launchError) && <p className="dt-rerun-hint" role="status">{rerunHint || launchError}</p>}
+    <header className="dt-hero" data-verdict={legacy ? undefined : report.verdict}>
       <div className="dt-hero-main">
         <div className="dt-kicker" title={report.title}>
           {blocked ? <ShieldAlert size={15}/> : <ShieldCheck size={15}/>}
           <span>{report.project}</span>
-          <code>{report.branch}　{report.commit_sha.slice(0, 8)}</code>
+          <code title={report.commit_sha}>{dtRevision(report)}</code>
           {report.task_id && <code>{report.task_id}</code>}
         </div>
-        <h1>{report.verdict === 'BLOCK' ? '暂缓合入' : VERDICT_LABELS[report.verdict]}<span>。</span></h1>
-        <p>{report.summary}</p>
+        <h1>{legacy ? '旧版报告待核验' : report.verdict === 'BLOCK' ? '暂缓合入' : VERDICT_LABELS[report.verdict]}<span>。</span></h1>
+        <p>{legacy ? '旧版报告未核验退出码，请重新执行后再判断。' : report.summary}</p>
       </div>
       <dl className="dt-metrics">
         <div><dt>用例通过</dt><dd>{stats.passed}<small> / {stats.total}</small></dd></div>
@@ -343,10 +344,10 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
         <CircleCheck size={17}/>
         {report.coverage.length
           ? `所有阻断规则均已通过，增量行覆盖 ${stats.linePct}%，分支覆盖 ${stats.branchPct}%。`
-          : '所有阻断规则均已通过，DT 用例全部通过。'}
+          : `已执行的 ${stats.passed} 条用例通过，${stats.skipped} 条跳过。覆盖率未采集。`}
       </p>}
       {report.verdict === 'ERROR' && <p className="dt-empty">执行异常，请查看执行日志。</p>}
-      {!stats.total && <p className="dt-empty">未执行任何用例，无法放行。</p>}
+      {!stats.passed && !stats.failed && <p className="dt-empty">未执行任何用例，无法放行。</p>}
       {failedCases.map((c, i) => <FailedCase key={c.id} item={c} initial={i === 0}
         report={report} copy={copy} visit={visit} onCoverage={showCoverage}/>)}
       {stats.failed > failedCases.length && <p className="dt-empty">另有 {stats.failed - failedCases.length} 条失败用例未提供明细。</p>}
@@ -381,7 +382,7 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
         <div className="dt-sec-bar">
           <div>
             <h3>套件执行汇总</h3>
-            <p className="dt-sec-sub">{report.title} · {SUITE_LABELS[report.suite]}</p>
+            <p className="dt-sec-sub">{report.title.includes(SUITE_LABELS[report.suite]) ? report.title : report.title + ' · ' + SUITE_LABELS[report.suite]}</p>
           </div>
           <label className="dt-search dt-search-sm">
             <Search size={14}/>
@@ -425,10 +426,10 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
                     </div>
                     <p>{c.status === 'failed' ? c.actual : c.expected}</p>
                     <div className="dt-mini-foot">
-                      <code>{c.line > 0 ? `${c.file}:${c.line}` : c.file}</code>
-                      <button type="button" className="dt-ghost" onClick={() => copy(reproCommand(report, c), '已复制单用例复现命令')}>
+                      <code>{caseLocation(c) || '未提供源码位置'}</code>
+                      {reproCommand(report, c) && <button type="button" className="dt-ghost" onClick={() => copy(reproCommand(report, c), '已复制单用例复现命令')}>
                         <Terminal size={12}/>复现命令
-                      </button>
+                      </button>}
                     </div>
                   </div>)}
                 </div>}
@@ -445,18 +446,18 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
       <div className="dt-sec">
         <h3>门禁规则清单</h3>
         <div className="dt-rule-list">
-          {report.rules.map(r => <div key={r.id} className={'dt-rule-row' + (r.passed ? '' : ' bad')}>
+          {report.rules.map(r => <div key={r.id} className={'dt-rule-row' + (r.passed === false ? ' bad' : '')}>
             <code>{r.id}</code>
             <div><strong>{r.label}</strong><p>{r.note}</p></div>
             <span className="dt-rule-val">{r.actual} <small>门限 {r.threshold}</small></span>
-            <span className="dt-rule-state" data-ok={r.passed}>{r.passed ? '通过' : r.blocking ? '阻断' : '告警'}</span>
+            <span className="dt-rule-state" data-ok={ruleOutcome(r) === '未评估' ? undefined : r.passed}>{ruleOutcome(r)}</span>
           </div>)}
         </div>
       </div>
 
       <div ref={coverageSection} className="dt-sec">
         <h3>变更文件增量覆盖率</h3>
-        {!report.coverage.length && <p className="dt-empty">当前报告未采集增量覆盖率数据（GTest JSON 暂不含 gcov 覆盖率）。</p>}
+        {!report.coverage.length && <p className="dt-empty">本次未采集增量覆盖率，未参与门禁判定。</p>}
         <div className="dt-cov-list">
           {report.coverage.map(f => {
             const linePct = f.lines_total ? Math.round((f.lines_hit / f.lines_total) * 1000) / 10 : 0
@@ -521,6 +522,7 @@ function DtReportView({ report, demo, demoPassed, onToggleDemoState, onRerun, co
 }
 
 interface PageProps {
+  dt: DtService
   id: string
   tasks: WorkbenchTask[]
   initial: string
@@ -536,8 +538,7 @@ function mergeReports(server: DtGateReport[], local: DtGateReport[]) {
   return [...reports.values()].sort((a, b) => b.started - a.started)
 }
 
-export function DtPage({ id, tasks, initial, copy, visit, reports: externalReports, onSaveReports }: PageProps) {
-  const dt = useDt()
+export function DtPage({ dt, id, tasks, initial, copy, visit, reports: externalReports, onSaveReports }: PageProps) {
   const [serverReports, setServerReports] = useState<DtGateReport[]>([])
   const [chosenProject, setChosenProject] = useState('')
   const [syncError, setSyncError] = useState('')
@@ -646,7 +647,10 @@ export function DtPage({ id, tasks, initial, copy, visit, reports: externalRepor
     </div>
   }
 
-  const rerunProject = projects[report.project]?.available ? report.project : project
+  const rerun = dtRerun(report, projects)
+  const rerunHint = dt.loading ? '正在核对原项目配置…'
+    : !dt.online ? '本地 DT 服务未连接，暂时无法重跑。'
+    : launching ? '正在启动 DT…' : rerun.hint
 
   return <DtReportView
     key={report.id + '-' + String(demoPassed)}
@@ -654,7 +658,9 @@ export function DtPage({ id, tasks, initial, copy, visit, reports: externalRepor
     demo={demo}
     demoPassed={demoPassed}
     onToggleDemoState={() => setDemoPassed(!demoPassed)}
-    onRerun={() => void launch({ project: rerunProject, branch: report.branch, task_id: report.task_id })}
+    rerunHint={rerunHint}
+    launchError={launchError}
+    onRerun={() => { if (!rerunHint && rerun.input) void launch(rerun.input) }}
     copy={copy}
     visit={visit}
   />

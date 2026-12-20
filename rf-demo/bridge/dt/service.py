@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import posixpath
 import sqlite3
 import time
 import uuid
@@ -11,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import runner as dt_runner
+from . import coverage, runner as dt_runner
 
 
 def now():
@@ -44,8 +45,9 @@ class DtStore:
         }
         self.projects = list(dict.fromkeys([*project_entries.keys(), *self.remotes.keys()]))
         self.jobs = {}
+        self.busy = set()
         self.version = 0
-        for run in self.all():
+        for run in self.all(limit=None):
             if run.get("status") == "running":
                 self.save(
                     run,
@@ -70,9 +72,9 @@ class DtStore:
             )
         self.version += 1
 
-    def all(self):
+    def all(self, limit=20):
         rows = [json.loads(row[0]) for row in self.db.execute("SELECT data FROM runs ORDER BY rowid DESC")]
-        return sorted(rows, key=lambda item: item.get("started", 0), reverse=True)[:20]
+        return sorted(rows, key=lambda item: item.get("started", 0), reverse=True)[:limit]
 
     def get(self, uid):
         row = self.db.execute("SELECT data FROM runs WHERE id=?", (uid,)).fetchone()
@@ -91,6 +93,9 @@ class DtStore:
                 "total": sum(s["passed"] + s["failed"] + s["skipped"] for s in report["suites"]),
                 "verdict": report["verdict"],
                 "commit_sha": report["commit_sha"],
+                "exit_code": report.get("exit_code"),
+                "workspace_dirty": report.get("workspace_dirty"),
+                "coverage": {r["id"]: r["actual"] for r in report["rules"] if r["id"] in ("R2", "R3")},
             }
         return {
             "id": run["id"], "project": run.get("project", ""), "branch": run.get("branch", ""),
@@ -107,13 +112,18 @@ class DtStore:
         code_root = str(candidate.get("code_root") or "").strip()
         if not host or not code_root:
             return None
-        return {"host": host, "code_root": code_root}
+        if not code_root.startswith("/") or ".." in code_root.split("/") or not posixpath.normpath(code_root).strip("/"):
+            return None
+        return {"host": host, "code_root": posixpath.normpath(code_root)}
 
     def snapshot(self):
         projects = {}
         for project in self.projects:
             remote = self.remote(project)
-            projects[project] = {"available": bool(remote), "host": remote["host"] if remote else ""}
+            projects[project] = {
+                "available": bool(remote), "host": remote["host"] if remote else "",
+                "busy": bool(remote and (remote["host"], remote["code_root"]) in self.busy),
+            }
         return {"projects": projects, "runs": [self.summary(run) for run in self.all()]}
 
     async def launch(self, body):
@@ -124,6 +134,9 @@ class DtStore:
             branch = dt_runner.validate_branch(body.branch)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        workspace = (remote["host"], remote["code_root"])
+        if workspace in self.busy:
+            raise HTTPException(409, "该远端工作区已有 DT 在执行，请等待完成后重试。")
         uid = "dt-" + uuid.uuid4().hex
         run = {
             "schema_version": "dt.v1", "id": uid, "project": body.project, "branch": branch,
@@ -132,9 +145,20 @@ class DtStore:
             "stats": None, "report": None,
         }
         self.save(run)
+        self.busy.add(workspace)
         task = asyncio.create_task(self._execute(remote, run))
         self.jobs[uid] = task
-        task.add_done_callback(lambda _: self.jobs.pop(uid, None))
+
+        def finished(job):
+            self.jobs.pop(uid, None)
+            self.busy.discard(workspace)
+            # Cancellation can occur before the coroutine gets its first turn.
+            if job.cancelled() and run["status"] == "running":
+                self.save(run, status="cancelled", stage="已停止", error="已手动停止 DT。", ended=now())
+            else:
+                self.version += 1
+
+        task.add_done_callback(finished)
         return {"id": uid}
 
     async def _execute(self, remote, run):
@@ -149,6 +173,7 @@ class DtStore:
             report["project"] = run["project"]
             if run["task_id"]:
                 report["task_id"] = run["task_id"]
+            await coverage.attach(report, remote, log)
             stats = self.summary({
                 "id": run["id"], "project": run["project"], "branch": run["branch"],
                 "task_id": run["task_id"], "status": "completed", "stage": "门禁完成",
@@ -164,8 +189,6 @@ class DtStore:
                 duration_ms=report["duration_ms"],
                 stats=stats,
             )
-        except asyncio.CancelledError:
-            self.save(run, status="cancelled", stage="已停止", error="已手动停止 DT。", ended=now())
         except Exception as exc:
             message = str(exc) or "远端 DT 执行失败。"
             self.save(run, status="failed", stage="执行失败", error=message[:1000], ended=now())

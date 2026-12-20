@@ -79,7 +79,7 @@ export interface DtGateRule {
   label: string
   actual: string
   threshold: string
-  passed: boolean
+  passed: boolean | null
   blocking: boolean
   note: string
 }
@@ -108,6 +108,8 @@ export interface DtGateReport {
   title: string
   branch: string
   commit_sha: string
+  exit_code?: number
+  workspace_dirty?: boolean
   suite: DtSuite
   verdict: DtVerdict
   summary: string
@@ -142,10 +144,10 @@ export function evaluateGate(
   const branchPct = branchesTotal ? +((branchesHit / branchesTotal) * 100).toFixed(1) : 0
 
   const blockingReasons: string[] = []
-  if (total === 0) blockingReasons.push('未执行任何 DT 用例，空结果不能放行')
+  if (passed + failed === 0) blockingReasons.push('未执行任何 DT 用例，无法放行')
   if (failed > 0) blockingReasons.push(`${failed} 条 DT 用例失败`)
   // R1 summarizes failed cases. Keep the rule in the audit table, not in the count twice.
-  const blockingRules = rules.filter(r => r.blocking && !r.passed && !(r.id === 'R1' && failed > 0))
+  const blockingRules = rules.filter(r => r.blocking && !r.passed && !(r.id === 'R1' && (failed > 0 || !passed)))
   for (const r of blockingRules) {
     blockingReasons.push(`${r.label}未达标（${r.actual}，门限 ${r.threshold}）`)
   }
@@ -154,8 +156,31 @@ export function evaluateGate(
 }
 
 export function reproCommand(report: DtGateReport, item: DtCaseResult) {
+  if (item.chip === 'remote-linux') {
+    if (item.id === 'RemoteExecution.AbnormalExit' || !/^[\w./]+$/.test(item.id)) return ''
+    return `(cd Test/dt/build && ./deplibs/taihang_test --gtest_filter=${item.id})`
+  }
   const chip = item.chip.includes('6229') && !item.chip.includes('8211') ? '6229' : '8211'
   return `dt-runner --branch ${report.branch} --chip ${chip} --case ${item.id} --verbose`
+}
+
+export function caseLocation(item: DtCaseResult) {
+  if (!item.file) return ''
+  return item.line > 0 ? item.file + ':' + item.line : item.file
+}
+
+export function ruleOutcome(rule: DtGateRule) {
+  if (rule.actual === '未采集' || rule.passed === null) return '未评估'
+  return rule.passed ? '通过' : rule.blocking ? '阻断' : '告警'
+}
+
+export function isLegacyPass(report: DtGateReport) {
+  return report.verdict === 'PASS' && report.chips.includes('remote-linux') && report.exit_code == null
+}
+
+export function dtRevision(report: DtGateReport) {
+  const sha = report.commit_sha.slice(0, 8)
+  return report.branch.toLowerCase() === report.commit_sha ? sha : `${report.branch} @ ${sha}`
 }
 
 export function renderDtMarkdown(report: DtGateReport): string {
@@ -163,17 +188,18 @@ export function renderDtMarkdown(report: DtGateReport): string {
   const lines = [
     `# DT 门禁报告 · ${report.title}`,
     '',
-    `- 结论：**${VERDICT_LABELS[report.verdict]}（${report.verdict}）** — ${report.summary}`,
-    `- 项目：\`${report.project}\` ｜ 分支：\`${report.branch}\` @ \`${report.commit_sha.slice(0, 8)}\` ｜ ${linkedWorkLabel(report.task_id)}`,
+    isLegacyPass(report) ? '- 结论：**旧版报告未核验退出码，请重新执行。**'
+      : `- 结论：**${VERDICT_LABELS[report.verdict]}（${report.verdict}）** — ${report.summary}`,
+    `- 项目：\`${report.project}\` ｜ 版本：\`${dtRevision(report)}\` ｜ ${linkedWorkLabel(report.task_id)}`,
     `- 套件：${SUITE_LABELS[report.suite]} ｜ 覆盖芯片：${report.chips.join(' / ')} ｜ 耗时：${(report.duration_ms / 1000).toFixed(1)}s`,
     `- 用例汇总：通过 ${stats.passed} / 失败 ${stats.failed} / 跳过 ${stats.skipped}（共 ${stats.total} 条）`,
-    `- 增量覆盖率：行覆盖 ${stats.linePct}% ｜ 分支覆盖 ${stats.branchPct}%`,
+    report.coverage.length ? `- 增量覆盖率：行覆盖 ${stats.linePct}% ｜ 分支覆盖 ${stats.branchPct}%` : '- 增量覆盖率：未采集',
     '',
     '## 1. 门禁规则核对',
     '',
     '| 门禁项 | 实测 | 门限 | 判定 | 说明 |',
     '| --- | --- | --- | --- | --- |',
-    ...report.rules.map(r => `| ${r.label} | ${r.actual} | ${r.threshold} | ${r.passed ? '通过' : r.blocking ? '阻断' : '告警'} | ${r.note} |`),
+    ...report.rules.map(r => `| ${r.label} | ${r.actual} | ${r.threshold} | ${ruleOutcome(r)} | ${r.note} |`),
     '',
   ]
 
@@ -183,7 +209,8 @@ export function renderDtMarkdown(report: DtGateReport): string {
     for (const c of failedCases) {
       lines.push(
         `### ${c.id} · ${c.title}`,
-        `- 位置：\`${c.file}:${c.line}\` ｜ 芯片：${c.chip} ｜ 复现：\`${reproCommand(report, c)}\``,
+        `- 位置：\`${caseLocation(c) || '未提供'}\` ｜ 芯片：${c.chip}`,
+        ...(reproCommand(report, c) ? [`- 复现：\`${reproCommand(report, c)}\``] : []),
         `- 触发：${c.trigger}`,
         `- 预期行为：${c.expected}`,
         `- 实际结果：${c.actual}`,
@@ -198,7 +225,9 @@ export function renderDtMarkdown(report: DtGateReport): string {
     lines.push(`| \`${s.id}\` · ${s.label} | ${s.module} | ${s.chips.join(' / ')} | ${s.passed} | ${s.failed} | ${s.skipped} | ${(s.duration_ms / 1000).toFixed(2)}s |`)
   }
 
-  lines.push('', '## 4. 增量覆盖率明细', '', '| 文件 | 行覆盖 | 分支覆盖 | 缺失分支 |', '| --- | --- | --- | --- |')
+  lines.push('', '## 4. 增量覆盖率明细', '')
+  if (!report.coverage.length) return [...lines, '未采集。', ''].join('\n')
+  lines.push('| 文件 | 行覆盖 | 分支覆盖 | 缺失分支 |', '| --- | --- | --- | --- |')
   for (const f of report.coverage) {
     const lp = f.lines_total ? ((f.lines_hit / f.lines_total) * 100).toFixed(1) + '%' : '—'
     const bp = f.branches_total ? ((f.branches_hit / f.branches_total) * 100).toFixed(1) + '%' : '—'
