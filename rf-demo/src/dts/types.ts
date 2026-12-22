@@ -192,6 +192,15 @@ export interface DtsFieldSchema {
   cascadeLabels?: string[]
   relations?: DtsFieldRelation[]
   booleanLabels?: [string, string]
+  dependencyParentFields?: string[]
+  optionChildrenFields?: string[]
+  cfSearcherType?: string
+  cascadeDependencies?: Record<string, {
+    parentFields: string[]
+    children: string[]
+    required: boolean
+    productType?: string
+  }>
 }
 
 export interface DtsDraftData {

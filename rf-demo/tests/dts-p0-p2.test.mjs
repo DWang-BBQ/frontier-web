@@ -10,7 +10,7 @@ import {
   checkTestEvidence, DTS_TEMPLATES, hasSubstantiveContent, humanReviewStatus,
 } from '../src/dts/templates.ts'
 import {
-  displayFieldLabel, evaluateFields, formatFieldDisplayValue, isFieldFilled, mergeDraftValues, serializeDtsPayload, validateTransition,
+  buildDependencyArguments, displayFieldLabel, evaluateFields, formatFieldDisplayValue, hasCompleteDependencyParentValues, isFieldFilled, mergeDraftValues, serializeDtsPayload, validateTransition,
 } from '../src/dts/engine.ts'
 import {
   DTS009_FIELDS, getOfflineDtsDetail, getOfflineDtsTasks, getOfflineDtsTransitionConfig,
@@ -302,6 +302,36 @@ test('DTS 动态表单引擎：联动切换、保留 false/null、草稿合并�
   )
   assert.equal(mismatched.applied, false)
   assert.equal(mismatched.values.bIsNoModify, true)
+})
+
+test('DTS 动态下拉按字段元数据传 productType，级联层可指定当前选中父值', () => {
+  assert.deepEqual(
+    buildDependencyArguments('sSubsystemNo', ['sProdRNo'], ['264418000'], 'PBI'),
+    {
+      arg0: 'sSubsystemNo',
+      arg1: [{ dependencyKey: 'sProdRNo', dependencyValue: '264418000', productType: 'PBI' }],
+      arg2: '',
+    },
+  )
+
+  assert.deepEqual(
+    buildDependencyArguments('uQbiOriginObjectSmallClass', ['sProdNo', 'uQbiOriginObjectBigClass'], ['264417998', 'SOFTWARE'], 'DTS', 'SOFTWARE'),
+    {
+      arg0: 'uQbiOriginObjectSmallClass',
+      arg1: [
+        { dependencyKey: 'sProdNo', dependencyValue: '264417998', productType: 'DTS' },
+        { dependencyKey: 'uQbiOriginObjectBigClass', dependencyValue: 'SOFTWARE', productType: 'DTS' },
+      ],
+      arg2: 'SOFTWARE',
+    },
+  )
+})
+
+test('动态下拉只在父值完整时发起依赖请求，避免 blank dependencyValue', () => {
+  assert.equal(hasCompleteDependencyParentValues(['sProdRNo'], ['264418000']), true)
+  assert.equal(hasCompleteDependencyParentValues(['sProdRNo'], ['']), false)
+  assert.equal(hasCompleteDependencyParentValues(['sProdNo', 'uQbiDefectType'], ['264417998', '']), false)
+  assert.equal(hasCompleteDependencyParentValues([], []), false)
 })
 
 test('DTS 离线样例闭环：3 个 16 位单号样例完整覆盖 P0/P1/P2 验收与序列化', () => {

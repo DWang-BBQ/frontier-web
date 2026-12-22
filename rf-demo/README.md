@@ -7,6 +7,7 @@
 - 直接打开 [dist/Frontier-RF.html](./dist/Frontier-RF.html) 体验单文件版。该文件由构建生成，可以单独复制。不同浏览器、地址与离线文件的记录各自独立。
 - 打开或刷新首页时，Frontier 标志会短暂出现。点击、按键或滚动均可跳过。直接进入其他页面、站内返回首页或启用系统的“减少动态效果”时，会跳过片头。
 - 研发环境使用 Node.js 24。首次安装依赖运行 `npm ci`，然后 `npm run dev`。用 `npm test`、`npm run lint` 和 `npm run build` 验证与打包。
+- [DTS 更新说明](./CHANGELOG_DTS.md)包含级联选择与走单校验的变化。[开发和验证环境](./DEPENDENCIES.md)介绍可选 SSO 登录及 `npm run test:all` 完整离线回归。
 - 首页进入 Chat 或 Workflow，也可从左侧直达各工具。用 `Ctrl+K` 搜索工具、PR、DTS、运行、Skill 和资料，按 `Esc` 关闭详情。试用建议见[设计说明](../implementation_plan_v2.md)。
 - 在智能对话或工作流里，输入 `/` 选择工具，点 `+` 关联 PR 或 DTS。按 `Enter` 发送或生成计划，按 `Shift+Enter` 换行。智能对话使用本地规则，试试“对 ISS-048 做 Review”，再发“再做 DT”，点“转到工作流”查看关联该 DTS 的计划。对话在页面内切换时保留，刷新后清空。麦克风与声波按钮只演示示例文字，不采集音频。
 - 代码开发的 Review 和 DT 门禁可分别执行。Graphify 展示内置示例模块，BBIT 日志来自模拟射频 UT。CP 分析用虚拟扫功率数据演示 LMBA 两路输入的幅相关系。所有示例均未连接实际仓库、板卡或供方数据源。

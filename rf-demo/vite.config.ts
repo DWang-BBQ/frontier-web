@@ -20,6 +20,7 @@ const proxy = {
 // https://vite.dev/config/
 export default defineConfig({
   devtools: false,
+  cacheDir: process.env.VITE_DT_CACHE_DIR ?? 'node_modules/.vite',
   server: {
     fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/review.local.json', '**/.review/**', '**/.sdd/**', '**/.graphify/**', '**/.dt/**', '**/.fvtool/**', '**/.venv/**'] },
     proxy,

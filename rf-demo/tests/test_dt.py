@@ -165,6 +165,8 @@ class DtBridgeTest(unittest.TestCase):
         self.assertIn('test "$(git rev-parse --abbrev-ref HEAD)" = feature/a', script)
         self.assertIn("make taihang_test -j8", script)
         self.assertIn("--gtest_output=json:/tmp/frontier-dt-x.json", script)
+        self.assertIn("':(top,exclude)Test/dt/build'", script)
+        self.assertIn("':(top,exclude)Test/build'", script)
 
     def test_converts_gtest_json_to_dt_gate_report(self):
         report = dt_runner.parse_gtest_report(

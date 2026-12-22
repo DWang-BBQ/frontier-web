@@ -61,7 +61,7 @@ def build_script(code_root, branch, report_path, jobs=8, *, commit_sha=None):
         "exec 9<.; flock -n 9 || { echo '远端 DT 工作区正忙。' >&2; exit 75; };",
         "check_revision() {",
         " && ".join(guards) + " || { echo '远端分支或提交已变化。' >&2; exit 76; };",
-        """changes=$(git status --porcelain --untracked-files=normal -- :/ ':(top,exclude)Test/dt/build');""",
+        """changes=$(git status --porcelain --untracked-files=normal -- :/ ':(top,exclude)Test/dt/build' ':(top,exclude)Test/build');""",
         f"""if [ -n "$changes" ]; then printf '\\n{DIRTY_MARKER}\\n'; fi;""",
         "}; check_revision;",
         "rm -rf build; mkdir build; cd build;",

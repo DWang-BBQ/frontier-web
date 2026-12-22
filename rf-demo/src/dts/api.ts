@@ -35,6 +35,12 @@ function priorityFor(severity: string) {
   return 1
 }
 
+function dtsHttpError(message: string, status: number): Error {
+  const error = new Error(message)
+  Object.assign(error, { status })
+  return error
+}
+
 export function dtsTicketToTask(ticket: DtsTicket): Tracked {
   const status = mapDtsStatus(ticket)
   return track({
@@ -123,12 +129,40 @@ export async function dtsRequest<T>(path: string, body?: object): Promise<T> {
   } catch {
     throw new Error('本地 DTS 服务连接中断，请确认 bridge.service 已启动。')
   }
-  if (!response.headers.get('content-type')?.includes('application/json')) {
-    throw new Error('未连接本地 DTS 服务。')
-  }
-  const result = await response.json()
   if (!response.ok) {
-    throw new Error(typeof result.detail === 'string' ? result.detail : 'DTS 请求失败。')
+    let detail = ''
+    try {
+      const text = await response.text()
+      if (text) {
+        try {
+          const parsed = JSON.parse(text) as { detail?: unknown }
+          if (typeof parsed.detail === 'string') detail = parsed.detail
+        } catch {
+          // Preserve the upstream HTTP status even when the error body is not JSON.
+        }
+      }
+    } catch {
+      // A response read failure must not hide the HTTP status.
+    }
+    throw dtsHttpError(detail || `DTS 请求失败（HTTP ${response.status}）。`, response.status)
+  }
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw dtsHttpError('未连接本地 DTS 服务。', response.status)
+  }
+  let text: string
+  try {
+    text = await response.text()
+  } catch {
+    throw dtsHttpError('DTS 响应读取失败。', response.status)
+  }
+  if (!text) {
+    throw dtsHttpError('DTS 返回空响应。', response.status)
+  }
+  let result: T
+  try {
+    result = JSON.parse(text) as T
+  } catch {
+    throw dtsHttpError('DTS 返回内容不是有效 JSON。', response.status)
   }
   return result
 }
@@ -168,9 +202,20 @@ export async function fetchDtsTransitionConfig(dtsNo: string): Promise<DtsTransi
   throw new Error('离线模式下找不到该 DTS 走单配置。')
 }
 
+export async function fetchDtsFieldOptions(
+  kind: 'dependency' | 'pbiPath' | 'pbiLikeName',
+  arguments_: Record<string, unknown>,
+): Promise<unknown> {
+  const result = await dtsRequest<{ kind: string; result: unknown }>('/fields/options', {
+    kind,
+    arguments: arguments_,
+  })
+  return result.result
+}
+
 export async function saveDtsDraft(
   dtsNo: string,
-  payload: { eventNo: string; targetNodeNo: string; dtsInfo: Record<string, unknown> },
+  payload: { eventNo: string; expectedNodeNo?: string; targetNodeNo: string; dtsInfo: Record<string, unknown> },
   options: { isDemo?: boolean; handler?: string } = {},
 ) {
   if (options.isDemo && isOfflineDtsFixtureId(dtsNo)) {
@@ -181,6 +226,7 @@ export async function saveDtsDraft(
     `/tickets/${encodeURIComponent(dtsNo)}/draft`,
     payload,
   )
+  if (result?.saved !== true || result.id !== dtsNo) throw new Error('未确认草稿保存成功，请刷新核对。')
   return { ...result, isDemo: false }
 }
 
@@ -196,6 +242,7 @@ export async function executeDtsTicket(
     `/tickets/${encodeURIComponent(dtsNo)}/execute`,
     payload,
   )
+  if (result?.executed !== true || result.id !== dtsNo) throw new Error('未确认走单成功，请刷新核对，避免重复提交。')
   return { ...result, isDemo: false }
 }
 

@@ -4,23 +4,30 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { executeDtsTicket, fetchDtsDetail, fetchDtsTransitionConfig, saveDtsDraft } from './api'
+import { DtsCascader } from './DtsCascader'
 import { DtsRichTextEditor } from './DtsRichTextEditor'
+import { DtsSearchableSelect } from './DtsSearchableSelect'
 import { DtsTemplatePicker } from './DtsTemplatePicker'
 import { rememberReportFlags, restoreReportFlags } from './draftReports'
 import { bodyIds, loadPresets, presetPatch, type DtsPreset } from './presets'
 import { DtsReferences } from './DtsReferences'
 import {
   displayFieldLabel, evaluateFields, formatFieldDisplayValue, isFieldFilled, mergeDraftValues, serializeDtsPayload, validateTransition,
+  hasCompleteDependencyParentValues,
+  normalizeCascadeValues,
   type EvaluatedField, type ValidationIssue,
 } from './engine'
+import { pruneDependentValues, resolveDependencyValue } from './dependency'
 import { DEMO_HANDLER_DIRECTORY, OFFLINE_DTS_TICKETS } from './fixtures'
 import { extractLogLinks, htmlToPreviewHtml, parseMrLinks } from './html'
 import {
   checkTestEvidence, DTS_TEMPLATES, hasSubstantiveContent, HUMAN_REVIEW_LABELS,
   humanReviewStatus, isHumanReviewField, type HumanReviewFieldId, type TemplateBodies,
 } from './templates'
+import { useDtsFieldOptions } from './useDtsFieldOptions'
 import type {
-  DtsAttachmentItem, DtsCascadeItem, DtsFieldOption,
+  DtsAttachmentItem,
+  DtsFieldOption,
   DtsTicketDetail, DtsTransitionConfig,
 } from './types'
 import './dts.css'
@@ -53,74 +60,6 @@ function SafeHtml({ html, dtsNo }: { html: string; dtsNo: string }) {
   const safe = useMemo(() => htmlToPreviewHtml(html, dtsNo), [html, dtsNo])
   if (!safe) return <p className="dts-field-help">暂无内容。</p>
   return <div className="dts-richtext" dangerouslySetInnerHTML={{ __html: safe }}/>
-}
-
-function CascadeControl({
-  field,
-  value,
-  disabled,
-  onChange,
-}: {
-  field: EvaluatedField
-  value: unknown
-  disabled: boolean
-  onChange: (next: DtsCascadeItem[]) => void
-}) {
-  const keys = field.cascadeKeys ?? ['level1']
-  const labels = field.cascadeLabels ?? keys
-  const current: DtsCascadeItem[] = Array.isArray(value) ? (value as DtsCascadeItem[]) : []
-
-  function optionsAtLevel(level: number): DtsFieldOption[] {
-    let list = field.options
-    for (let i = 0; i < level; i++) {
-      const chosenVal = current[i]?.value
-      const found = list.find(opt => opt.key === chosenVal)
-      list = found?.children ?? []
-    }
-    return list
-  }
-
-  function handleSelect(level: number, nextKey: string) {
-    const opts = optionsAtLevel(level)
-    const selectedOpt = opts.find(o => o.key === nextKey)
-    const nextItems: DtsCascadeItem[] = []
-    for (let i = 0; i < keys.length; i++) {
-      if (i < level) {
-        nextItems.push(current[i] ?? { key: keys[i], value: null })
-      } else if (i === level) {
-        nextItems.push({ key: keys[i], value: nextKey || null, label: selectedOpt?.label })
-      } else {
-        nextItems.push({ key: keys[i], value: null })
-      }
-    }
-    onChange(nextItems)
-  }
-
-  return (
-    <div className="dts-cascade-grid">
-      {keys.map((keyName, idx) => {
-        const opts = optionsAtLevel(idx)
-        const selectedVal = current[idx]?.value ?? ''
-        const parentMissing = idx > 0 && !current[idx - 1]?.value
-        return (
-          <label key={keyName} className="dts-cascade-level">
-            <small title={keyName}>{labels[idx] || keyName}</small>
-            <select
-              className="dts-select"
-              disabled={disabled || parentMissing || !opts.length}
-              value={selectedVal || ''}
-              onChange={e => handleSelect(idx, e.target.value)}
-            >
-              <option value="">{parentMissing ? '请先选择上一级' : '请选择…'}</option>
-              {opts.map(opt => (
-              <option key={opt.key} value={opt.key}>{opt.label}</option>
-              ))}
-            </select>
-          </label>
-        )
-      })}
-    </div>
-  )
 }
 
 export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSaveDraft, onAfterExecute }: Props) {
@@ -161,6 +100,8 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
   const [leaveGuardOpen, setLeaveGuardOpen] = useState(false)
   const [savingDraft, setSavingDraft] = useState(false)
   const [executing, setExecuting] = useState(false)
+  const savingDraftRef = useRef(false)
+  const executingRef = useRef(false)
   const [actionFeedback, setActionFeedback] = useState<{ tone: 'ok' | 'error' | 'warn'; text: string } | null>(null)
   const [handlerQuery, setHandlerQuery] = useState('')
   const [copied, setCopied] = useState(false)
@@ -170,14 +111,15 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
     setLoadError('')
     try {
       const cfg = await fetchDtsTransitionConfig(dtsNo)
-      setConfig(cfg)
+      setConfig({ ...cfg, initialValues: normalizeCascadeValues(cfg.fields, cfg.initialValues) })
       const merged = mergeDraftValues(cfg.initialValues, cfg.draft, cfg.currentNodeCode, cfg.currentHandler)
       if (merged.applied && !merged.mismatchReason && Array.isArray(cfg.draft?.values.sAttachment)) {
         merged.values.sAttachment = restoreReportFlags(cfg, cfg.draft.values.sAttachment)
       }
-      if (!merged.values.eventNo && cfg.events[0]?.eventNo) {
+      if (merged.values.eventNo == null && cfg.events[0]?.eventNo) {
         merged.values.eventNo = cfg.events[0].eventNo
       }
+      merged.values = normalizeCascadeValues(cfg.fields, merged.values)
       setValues(merged.values)
       let local: DtsPreset[] | null = null
       try { local = loadPresets(cfg.currentNodeCode) } catch { /* Keep the editor usable without browser storage. */ }
@@ -269,9 +211,12 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
     () => config ? evaluateFields(config.fields, values) : [],
     [config, values],
   )
+  const { options: dynamicOptions, loading: dynamicLoading, errors: dynamicErrors, retry } = useDtsFieldOptions(
+    config?.isDemo ? [] : evaluatedFields, values,
+  )
 
   const selectedEvent = useMemo(
-    () => config?.events.find(ev => ev.eventNo === values.eventNo) ?? config?.events[0],
+    () => config?.events.find(ev => ev.eventNo === values.eventNo),
     [config, values.eventNo],
   )
 
@@ -300,7 +245,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
   )
 
   function updateField(fieldId: string, nextVal: unknown) {
-    setValues(prev => ({ ...prev, [fieldId]: nextVal }))
+    setValues(prev => pruneDependentValues(evaluatedFields, { ...prev, [fieldId]: nextVal }, fieldId))
     setDirty(true)
     setActionFeedback(null)
     if (isHumanReviewField(fieldId)) {
@@ -355,7 +300,8 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
   }
 
   async function handleSaveDraft(): Promise<boolean> {
-    if (!config || !serializedPreview || savingDraft) return false
+    if (!config?.canEdit || !serializedPreview || savingDraftRef.current || executingRef.current) return false
+    savingDraftRef.current = true
     setSavingDraft(true)
     setActionFeedback(null)
     try {
@@ -364,6 +310,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
         config.id,
         {
           eventNo: draft.eventNo,
+          expectedNodeNo: config.currentNodeCode,
           targetNodeNo: draft.targetNodeNo,
           dtsInfo: draft.dtsInfo,
         },
@@ -390,6 +337,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
       setActionFeedback({ tone: 'error', text: err instanceof Error ? err.message : '保存草稿失败，已保留当前输入。' })
       return false
     } finally {
+      savingDraftRef.current = false
       setSavingDraft(false)
     }
   }
@@ -400,6 +348,9 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
       currentNodeCode: config.currentNodeCode,
       templateBodies,
     })
+    if (selectedEvent && (!selectedEvent.targetNodeNo || !config.currentNodeCode)) {
+      found.push({ fieldId: 'eventNo', section: 'flow', message: '节点信息不完整，请刷新核对。' })
+    }
     setIssues(found)
     if (found.length > 0) {
       setActionFeedback({ tone: 'error', text: `共有 ${found.length} 项校验未通过，请先定位修复标红字段。` })
@@ -418,7 +369,8 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
   }
 
   async function handleConfirmExecute() {
-    if (!config || !serializedPreview || executing) return
+    if (!config?.canEdit || !selectedEvent || !serializedPreview || executingRef.current || savingDraftRef.current) return
+    executingRef.current = true
     setExecuting(true)
     try {
       const res = await executeDtsTicket(
@@ -443,6 +395,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
       setConfirmOpen(false)
       setActionFeedback({ tone: 'error', text: err instanceof Error ? err.message : '走单提交失败，请先刷新核对当前节点状态，避免重复提交。' })
     } finally {
+      executingRef.current = false
       setExecuting(false)
     }
   }
@@ -567,29 +520,53 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
     }
 
     if (field.control === 'cascade') {
+      const levelOptions: Record<string, DtsFieldOption[]> = {}
+      const levelLoading: Record<string, boolean> = {}
+      const levelErrors: Record<string, string> = {}
+      const levelDisabled: Record<string, boolean> = {}
+      for (const [levelKey] of Object.entries(field.cascadeDependencies ?? {})) {
+        const requestId = `${field.fieldId}.${levelKey}`
+        levelOptions[levelKey] = dynamicOptions[requestId] ?? []
+        levelLoading[levelKey] = Boolean(dynamicLoading[requestId])
+        levelErrors[levelKey] = dynamicErrors[requestId] ?? ''
+        const dependency = field.cascadeDependencies?.[levelKey]
+        const parentFields = dependency?.parentFields ?? []
+        const parentValues = parentFields.map(parent => resolveDependencyValue(parent, values, evaluatedFields))
+        levelDisabled[levelKey] = Boolean(parentFields.length) && !hasCompleteDependencyParentValues(parentFields, parentValues)
+      }
       return (
-        <CascadeControl
-          field={field}
-          value={val}
-          disabled={disabled}
-          onChange={next => updateField(field.fieldId, next)}
-        />
+        <>
+          <DtsCascader
+            field={field}
+            value={val}
+            disabled={disabled}
+            levelOptions={levelOptions}
+            levelLoading={levelLoading}
+            levelErrors={levelErrors}
+            levelDisabled={levelDisabled}
+            onChange={next => updateField(field.fieldId, next)}
+            onRetry={levelKey => retry(`${field.fieldId}.${levelKey}`)}
+          />
+        </>
       )
     }
 
     if (field.control === 'select') {
+      const options = dynamicOptions[field.fieldId]?.length ? dynamicOptions[field.fieldId] : field.options
+      const loading = Boolean(dynamicLoading[field.fieldId])
+      const error = dynamicErrors[field.fieldId]
       return (
-        <select
-          className="dts-select"
-          disabled={disabled}
+        <DtsSearchableSelect
           value={typeof val === 'string' ? val : ''}
-          onChange={e => updateField(field.fieldId, e.target.value)}
-        >
-          <option value="">请选择…</option>
-          {field.options.map(opt => (
-            <option key={opt.key} value={opt.key}>{opt.label}</option>
-          ))}
-        </select>
+          options={options}
+          disabled={disabled || (!options.length && !loading && !error)}
+          loading={loading}
+          error={error}
+          placeholder={loading ? '正在获取选项…' : options.length ? '请选择…' : '暂无可选项'}
+          ariaLabel={field.label}
+          onChange={next => updateField(field.fieldId, next)}
+          onRetry={error ? () => retry(field.fieldId) : undefined}
+        />
       )
     }
 
@@ -1040,16 +1017,17 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
                       <span>处理方式</span><span className="req">*</span>
                     </div>
                   </div>
-                  <select
-                    className="dts-select"
-                    disabled={!config.canEdit || !config.events.length || savingDraft || executing}
+                  <DtsSearchableSelect
                     value={typeof values.eventNo === 'string' ? values.eventNo : ''}
-                    onChange={e => updateField('eventNo', e.target.value)}
-                  >
-                    {config.events.map(ev => (
-                      <option key={ev.eventNo} value={ev.eventNo}>{ev.label.replace(/^DTSE\d+\s*·\s*/, '')}</option>
-                    ))}
-                  </select>
+                    options={config.events.map(event => ({
+                      key: event.eventNo,
+                      label: event.label.replace(/^DTSE\d+\s*·\s*/, ''),
+                    })) satisfies DtsFieldOption[]}
+                    disabled={!config.canEdit || !config.events.length || savingDraft || executing}
+                    placeholder="请选择处理方式"
+                    ariaLabel="处理方式"
+                    onChange={next => updateField('eventNo', next)}
+                  />
                   {issueByField.has('eventNo') && <p className="dts-field-err">{issueByField.get('eventNo')}</p>}
                 </div>
 
@@ -1171,7 +1149,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
                               : field.control === 'attachment' && id === 'sAttachment'
                                 ? serializedPreview.attachments.length ? serializedPreview.attachments.map(file =>
                                   <div key={file.fileUrl}>{file.fileName}{file.isTestReport && '（测试报告）'}</div>) : '无附件'
-                                : formatFieldDisplayValue(field, field.control === 'cascade' ? values[id] : val)}
+                                : formatFieldDisplayValue(field, field.control === 'cascade' ? values[id] : val, dynamicOptions)}
                             {id === 'sTestReport' && <div className="dts-field-help">截图 {serializedPreview.reportImageCount} 张</div>}
                           </dd>
                         </div>

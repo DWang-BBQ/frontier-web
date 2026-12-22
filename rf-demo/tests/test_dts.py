@@ -125,6 +125,7 @@ class DtsBridgeTest(unittest.TestCase):
             "detailDesc": "<p>日志见 https://logs.example.com/a.log</p><img src=\"/202611/ok.png\">",
             "flowState": "FS00",
             "flowStateName": "处理中",
+            "flowBaseInfo": {"flowConfigId": "flow-27B"},
             "dtsStatus": "DTS009",
             "dtsStatusName": "开发人员实施修改",
             "pbiId": "264892208",
@@ -140,11 +141,36 @@ class DtsBridgeTest(unittest.TestCase):
             "currentNodeData": {
                 "nodeNo": "DTS009",
                 "eventList": [{"eventNo": "DTSE0910", "label": "提交审核", "targetNodeNo": "DTS010", "targetNodeName": "审核"}],
-                "currentNodeFields": [],
+                "currentNodeFields": [
+                    {
+                        "fieldId": "prodInfo",
+                        "name": "产品/项目信息",
+                        "fieldType": "product_select",
+                        "required": True,
+                        "options": [],
+                        "contains": [
+                            {"key": "sProdNo", "name": "产品", "value": "264417998", "cfSearcherType": "PBI"},
+                            {"key": "sProdRNo", "name": "R版本", "value": "264418000"},
+                        ],
+                        "value": "",
+                    },
+                    {
+                        "fieldId": "sSubsystemNo",
+                        "name": "子系统",
+                        "fieldType": "dependency_select",
+                        "required": True,
+                        "options": [],
+                        "dependencyParentFields": ["sProdRNo"],
+                        "optionChildrenFields": ["sModuleNo"],
+                        "cfSearcherType": "PBI",
+                        "value": {"key": "1138652507", "name": "系统架构"},
+                    },
+                ],
                 "initialValues": {"bIsNoModify": False},
             },
         }
         called_tools = []
+        called_arguments = {}
 
         def fake_urlopen(req, timeout=20):
             if "/v1/nfs/downLoadFile" in req.full_url:
@@ -152,6 +178,7 @@ class DtsBridgeTest(unittest.TestCase):
             body = json.loads(req.data.decode("utf-8"))
             tool = body["params"]["name"]
             called_tools.append(tool)
+            called_arguments[tool] = body["params"]["arguments"]
             if tool == "getTicket":
                 return _FakeHttpResponse(_mcp_wrap(ticket_raw))
             if tool in ("saveExcuteDraft", "executeTicket", "getDependencySelect"):
@@ -170,6 +197,19 @@ class DtsBridgeTest(unittest.TestCase):
                 tcfg = client.get(f"{API}/DTS2026110300546/transition-config")
                 self.assertEqual(tcfg.status_code, 200, tcfg.text)
                 self.assertEqual(tcfg.json()["currentNodeCode"], "DTS009")
+                self.assertEqual(called_arguments["getTicket"], {"arg0": ticket_raw["dtsBizNo"]})
+                self.assertIs(tcfg.json()["initialValues"]["bIsNoModify"], False)
+                self.assertEqual(tcfg.json()["events"][0]["targetNodeName"], "审核")
+                self.assertEqual(detail.json()["version"], "27B")
+                fields = {item["fieldId"]: item for item in tcfg.json()["fields"]}
+                self.assertEqual(fields["prodInfo"]["control"], "cascade")
+                self.assertEqual(fields["sSubsystemNo"]["dependencyParentFields"], ["sProdRNo"])
+                self.assertEqual(fields["sSubsystemNo"]["optionChildrenFields"], ["sModuleNo"])
+                self.assertEqual(fields["sSubsystemNo"]["cfSearcherType"], "PBI")
+                self.assertEqual(fields["prodInfo"]["cascadeDependencies"]["sProdNo"]["productType"], "PBI")
+                self.assertEqual(tcfg.json()["initialValues"]["sProdNo"], "264417998")
+                self.assertEqual(tcfg.json()["initialValues"]["sProdRNo"], "264418000")
+                self.assertEqual(tcfg.json()["initialValues"]["sSubsystemNo"], "1138652507")
 
                 # Missing X-Frontier header must be rejected with 403
                 self.assertEqual(client.post(f"{API}/DTS2026110300546/draft", json={"dtsInfo": {}}).status_code, 403)
@@ -190,6 +230,19 @@ class DtsBridgeTest(unittest.TestCase):
                 )
                 self.assertEqual(ok_draft.status_code, 200, ok_draft.text)
                 self.assertIn("saveExcuteDraft", called_tools)
+                draft_args = called_arguments["saveExcuteDraft"]
+                self.assertEqual(
+                    draft_args,
+                    {
+                        "arg0": "DTS2026110300546",
+                        "arg1": False,
+                        "arg2": [
+                            {"fieldId": "eventNo", "value": "DTSE0910"},
+                            {"fieldId": "bIsNoModify", "value": False},
+                        ],
+                        "arg3": "flow-27B",
+                    },
+                )
 
                 # Execute aborts with 409 if expectedNodeNo mismatches latest node
                 stale_exec = client.post(
@@ -207,6 +260,46 @@ class DtsBridgeTest(unittest.TestCase):
                 )
                 self.assertEqual(ok_exec.status_code, 200, ok_exec.text)
                 self.assertIn("executeTicket", called_tools)
+                execute_args = called_arguments["executeTicket"]
+                self.assertEqual(
+                    execute_args,
+                    {
+                        "arg0": "DTS2026110300546",
+                        "arg1": "flow-27B",
+                        "arg2": False,
+                        "arg3": [
+                            {"fieldId": "eventNo", "value": "DTSE0910"},
+                            {"fieldId": "bIsNoModify", "value": False},
+                        ],
+                    },
+                )
+
+                # "No code modification" must preserve the boolean marker and omit hidden modify fields
+                no_modify_exec = client.post(
+                    f"{API}/DTS2026110300546/execute",
+                    json={
+                        "eventNo": "DTSE0910",
+                        "expectedNodeNo": "DTS009",
+                        "targetNodeNo": "DTS010",
+                        "dtsInfo": {"bIsNoModify": True, "sHandlers": "demo 00000001"},
+                    },
+                    headers=HEADERS,
+                )
+                self.assertEqual(no_modify_exec.status_code, 200, no_modify_exec.text)
+                no_modify_args = called_arguments["executeTicket"]
+                self.assertEqual(
+                    no_modify_args,
+                    {
+                        "arg0": "DTS2026110300546",
+                        "arg1": "flow-27B",
+                        "arg2": False,
+                        "arg3": [
+                            {"fieldId": "eventNo", "value": "DTSE0910"},
+                            {"fieldId": "bIsNoModify", "value": True},
+                            {"fieldId": "sHandlers", "value": "demo 00000001"},
+                        ],
+                    },
+                )
 
                 # Controlled file proxy: blocks traversal and unauthorized paths, serves authorized ticket path
                 self.assertEqual(client.get(f"{API}/DTS2026110300546/files", params={"path": "/../etc/passwd"}).status_code, 400)
@@ -222,6 +315,63 @@ class DtsBridgeTest(unittest.TestCase):
                 self.assertEqual(opts.status_code, 200)
                 self.assertIn("getDependencySelect", called_tools)
 
+    def test_revalidates_ticket_before_writing_draft_or_transition(self):
+        ticket = {
+            "dtsBizNo": "DTS-MOCK", "flowState": "FS00", "pbiId": "lab",
+            "flowBaseInfo": {"flowConfigId": "flow"},
+            "dtsStatus": {"nodeNo": "A", "nodeName": "开发"},
+            "flowConfig": [{"nodeNo": "A", "eventList": [{"eventNo": "submit", "targetNodeNo": "B"}]}],
+        }
+        request = {"expectedNodeNo": "A", "eventNo": "submit", "targetNodeNo": "B"}
+        with _dts_env():
+            client = self._client({})
+            for action in ("draft", "execute"):
+                for update, payload, expected in (
+                    ({"permission": {"handle_ticket": False}}, {}, 409),
+                    ({"isCurrentHandler": False}, {}, 409),
+                    ({"flowState": "closed"}, {}, 409),
+                    ({"flowBaseInfo": {}}, {}, 409),
+                    ({"dtsBizNo": "DTS-OTHER"}, {}, 409),
+                    ({}, {"eventNo": "unexpected"}, 409),
+                    ({}, {"expectedNodeNo": "stale"}, 409),
+                    ({}, {"targetNodeNo": "C"}, 409),
+                    ({}, {"dtsInfo": {"eventNo": "unexpected"}}, 400),
+                ):
+                    with self.subTest(action=action, update=update, payload=payload), patch(
+                        "bridge.dts.service.DtsMcpClient._call", return_value={**ticket, **update}
+                    ) as call:
+                        result = client.post(f"{API}/DTS-MOCK/{action}", json={**request, **payload}, headers=HEADERS)
+                        self.assertEqual(result.status_code, expected, result.text)
+                        self.assertTrue(all(args[0] == "getTicket" for args, _ in call.call_args_list))
+
+    def test_dynamic_config_preserves_explicit_values_and_current_node_draft(self):
+        ticket = {
+            "flowState": "FS00", "sProdNo": "P1", "flowName": "演示流程",
+            "currentNodeData": {
+                "nodeNo": "A", "nodeName": "开发",
+                "eventList": [{"eventNo": "submit", "targetNodeNo": "B"}],
+                "initialValues": {"enabled": True, "notes": "initial"},
+                "currentNodeFields": [
+                    {"fieldId": "enabled", "fieldType": "select", "validator": "booleanType", "value": False},
+                    {"fieldId": "notes", "fieldType": "text_area"},
+                    {"fieldId": "category", "fieldType": "cascade_select", "contains": [{"key": "leaf", "value": None}]},
+                ],
+                "draft": {"values": {"notes": "", "enabled": False, "leaf": None}},
+            },
+        }
+        with _dts_env(), patch("bridge.dts.service.DtsMcpClient._call", return_value=ticket):
+            client = self._client({})
+            result = client.get(f"{API}/DTS-MOCK/transition-config")
+            self.assertEqual(result.status_code, 200, result.text)
+            config = result.json()
+            self.assertTrue(config["canEdit"])
+            self.assertEqual(config["detail"]["flowName"], "演示流程")
+            self.assertEqual(config["currentNodeCode"], "A")
+            self.assertIs(config["initialValues"]["enabled"], False)
+            self.assertIsNone(config["initialValues"]["leaf"])
+            self.assertEqual(config["initialValues"]["notes"], "initial")
+            self.assertEqual(config["draft"]["values"], ticket["currentNodeData"]["draft"]["values"])
+
     def test_validates_query_and_maps_upstream_errors(self):
         config = {"dts": {"url": "https://mcp.example.com/dts", "token": "tok"}}
         with _dts_env():
@@ -231,6 +381,11 @@ class DtsBridgeTest(unittest.TestCase):
             with patch.object(urllib.request, "urlopen", side_effect=err):
                 res = client.get(API)
             self.assertEqual(res.status_code, 502)
+            limited = urllib.error.HTTPError("https://mcp.example.com/dts", 429, "limited", {}, BytesIO(b""))
+            with patch.object(urllib.request, "urlopen", side_effect=limited) as call:
+                res = client.post("/api/dts/fields/options", json={"kind": "dependency"}, headers=HEADERS)
+            self.assertEqual(res.status_code, 429)
+            call.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -15,10 +15,18 @@ review.local.json
 .review/
 .sdd/
 .graphify/
-.dt/
 .fvtool/
+.dt/
 .venv/
 __pycache__/
+
+# Local verification artifacts
+reports/
+test-results/
+.dts-*.png
+.dts-*.har
+.dts-dom.html
+.review-ui-dts.png
 
 # Editor directories and files
 .vscode/*

@@ -1,0 +1,307 @@
+{
+  "schemaVersion": 1,
+  "module": "DTS",
+  "defaultEnvironment": "offline",
+  "features": [
+    {
+      "id": "FE-DTS-CASCADE-001",
+      "priority": "P0",
+      "layer": "unit",
+      "summary": "Cross-field and nested cascade parent resolution",
+      "tests": [
+        { "file": "tests/dts-dynamic-fields.test.mjs", "case": "跨级联父值能从其它级联字段中解析，且不改变业务编码" },
+        { "file": "src/dts/dependency.test.ts", "case": "resolves cross-cascade parent values and preserves false and zero" }
+      ]
+    },
+    {
+      "id": "FE-DTS-CASCADE-002",
+      "priority": "P0",
+      "layer": "unit",
+      "summary": "Required cascade completion and optional empty cascade exclusion",
+      "tests": [
+        { "file": "tests/dts-dynamic-fields.test.mjs", "case": "必填级联必须完成全部 required 层级，可选级联全空不生成提交" }
+      ]
+    },
+    {
+      "id": "FE-DTS-CASCADE-003",
+      "priority": "P0",
+      "layer": "unit",
+      "summary": "No dependency request when a parent is missing",
+      "tests": [
+        { "file": "tests/dts-dynamic-fields.test.mjs", "case": "父值缺失时不生成依赖请求，避免 dependencyValue is blank 和 429" }
+      ]
+    },
+    {
+      "id": "FE-DTS-CASCADE-004",
+      "priority": "P0",
+      "layer": "unit-e2e",
+      "summary": "Parent change clears dependent cascade descendants",
+      "tests": [
+        { "file": "tests/dts-dynamic-fields.test.mjs", "case": "父级级联变化时递归清空依赖级联和动态下拉" },
+        { "file": "tests/dts-dynamic-fields.test.mjs", "case": "修改级联后不再使用旧的叶子值，普通下拉也会递归清空" },
+        { "file": "tests/dts-ui.spec.ts", "case": "offline DTS frontend covers real cascaded fields and dependent clearing" }
+      ]
+    },
+    {
+      "id": "FE-DTS-CASCADE-005",
+      "priority": "P0",
+      "layer": "e2e",
+      "summary": "Browser selection of two- and three-level cascades",
+      "tests": [
+        { "file": "tests/dts-ui.spec.ts", "case": "offline DTS frontend covers real cascaded fields and dependent clearing" }
+      ]
+    },
+    {
+      "id": "FE-DTS-SEARCH-001",
+      "priority": "P0",
+      "layer": "unit-component",
+      "summary": "Option search by key and label, case and whitespace insensitive",
+      "tests": [
+        { "file": "tests/dts-dynamic-fields.test.mjs", "case": "可搜索下拉按编码和名称过滤，大小写与空格不敏感" },
+        { "file": "src/dts/DtsSearchableSelect.test.tsx", "case": "searches by label, selects with Enter, and clears the selected value" }
+      ]
+    },
+    {
+      "id": "FE-DTS-SEARCH-002",
+      "priority": "P1",
+      "layer": "component",
+      "summary": "Keyboard selection, clearing, and focus behavior",
+      "tests": [
+        { "file": "src/dts/DtsSearchableSelect.test.tsx", "case": "searches by label, selects with Enter, and clears the selected value" }
+      ]
+    },
+    {
+      "id": "FE-DTS-ASYNC-001",
+      "priority": "P0",
+      "layer": "component",
+      "summary": "Dynamic options use the real fields-options protocol",
+      "tests": [
+        { "file": "src/dts/useDtsFieldOptions.test.tsx", "case": "loads dynamic options through the real DTS fields-options endpoint" }
+      ]
+    },
+    {
+      "id": "FE-DTS-ASYNC-002",
+      "priority": "P0",
+      "layer": "component",
+      "summary": "Out-of-order responses stay mapped to their original requests",
+      "tests": [
+        { "file": "src/dts/requestQueue.test.ts", "case": "keeps each out-of-order response mapped to its own request" }
+      ]
+    },
+    {
+      "id": "FE-DTS-ASYNC-003",
+      "priority": "P0",
+      "layer": "component",
+      "summary": "HTTP 429 retries with backoff and normalizes the final payload",
+      "tests": [
+        { "file": "src/dts/requestQueue.test.ts", "case": "retries an HTTP 429 response and returns normalized options" },
+        { "file": "tests/dts-dynamic-fields.test.mjs", "case": "429 选项请求按指数退避重试，非限流错误不重试" }
+      ]
+    },
+    {
+      "id": "FE-DTS-ASYNC-004",
+      "priority": "P0",
+      "layer": "component",
+      "summary": "Simulated upstream 429 status survives the Bridge-to-frontend path",
+      "tests": [
+        { "file": "src/dts/api.test.ts", "case": "propagates a simulated upstream HTTP 429 from Bridge to the frontend retry queue" }
+      ]
+    },
+    {
+      "id": "FE-DTS-ASYNC-005",
+      "priority": "P0",
+      "layer": "component",
+      "summary": "HTTP status is preserved for non-JSON, empty, and malformed responses",
+      "tests": [
+        { "file": "src/dts/api.test.ts", "case": "preserves HTTP status for non-JSON, empty, and malformed JSON responses" }
+      ]
+    },
+    {
+      "id": "FE-DTS-ASYNC-006",
+      "priority": "P0",
+      "layer": "component",
+      "summary": "Draft saves and formal execution never receive automatic 429 retries",
+      "tests": [
+        { "file": "src/dts/api.test.ts", "case": "does not automatically retry draft saves or formal DTS execution" },
+        { "file": "tests/dts-ui.spec.ts", "case": "mocked DTS 429 failures do not retry drafts or formal execution" }
+      ]
+    },
+    {
+      "id": "FE-DTS-ASYNC-007",
+      "priority": "P0",
+      "layer": "component",
+      "summary": "Equivalent requests are deduplicated and stale responses cannot replace newer results",
+      "tests": [
+        { "file": "src/dts/useDtsFieldOptions.test.tsx", "case": "does not repeat equivalent requests when callers create new objects" },
+        { "file": "src/dts/useDtsFieldOptions.test.tsx", "case": "re-requests on real parent changes and ignores slower stale responses" }
+      ]
+    },
+    {
+      "id": "FE-DTS-DRAFT-001",
+      "priority": "P0",
+      "layer": "component-e2e",
+      "summary": "Draft serialize, merge, restore, and serialize round-trip",
+      "tests": [
+        { "file": "src/dts/draftRestoration.test.ts", "case": "round-trips a real draft through serialize, merge, and serialize again" },
+        { "file": "tests/dts-ui.spec.ts", "case": "offline DTS draft round-trip and submit protection stay local" }
+      ]
+    },
+    {
+      "id": "FE-DTS-DRAFT-002",
+      "priority": "P0",
+      "layer": "unit",
+      "summary": "Draft conflicts and node or handler mismatch protection",
+      "tests": [
+        { "file": "tests/dts-p0-p2.test.mjs", "case": "级联及附件只比较实际提交内容，忽略展示元数据，真实改动仍提示冲突" },
+        { "file": "tests/dts-p0-p2.test.mjs", "case": "DTS 动态表单引擎：联动切换、保留 false/null、草稿合并冲突识别与精确字段序列化" }
+      ]
+    },
+    {
+      "id": "FE-DTS-DRAFT-003",
+      "priority": "P0",
+      "layer": "unit",
+      "summary": "Preserve false, null, empty string, and missing value semantics",
+      "tests": [
+        { "file": "tests/dts-dynamic-fields.test.mjs", "case": "真实返回的级联叶子值会组装回复合字段，保留 false 和 null 语义" }
+      ]
+    },
+    {
+      "id": "FE-DTS-RULES-001",
+      "priority": "P0",
+      "layer": "unit",
+      "summary": "Field visibility, required state, and event-driven rule changes",
+      "tests": [
+        { "file": "tests/dts-p0-p2.test.mjs", "case": "DTS 动态表单引擎：联动切换、保留 false/null、草稿合并冲突识别与精确字段序列化" }
+      ]
+    },
+    {
+      "id": "FE-DTS-RULES-002",
+      "priority": "P1",
+      "layer": "unit",
+      "summary": "Human-review templates and placeholders do not count as completed",
+      "tests": [
+        { "file": "tests/dts-p0-p2.test.mjs", "case": "DTS 四项人工模板：仅模板标题、空段落或占位符绝不误判为已完成" }
+      ]
+    },
+    {
+      "id": "FE-DTS-SAFETY-001",
+      "priority": "P0",
+      "layer": "unit",
+      "summary": "HTML and attachment content are sanitized and converted safely",
+      "tests": [
+        { "file": "tests/dts-p0-p2.test.mjs", "case": "DTS HTML 清洗：剔除脚本与事件属性，保留安全表格、链接和编辑器图片属性，并正确往返转换代理路径" }
+      ]
+    },
+    {
+      "id": "FE-DTS-SAFETY-002",
+      "priority": "P0",
+      "layer": "e2e",
+      "summary": "Unsaved changes require explicit leave action",
+      "tests": [
+        { "file": "tests/dts-ui.spec.ts", "case": "offline DTS draft round-trip and submit protection stay local" }
+      ]
+    },
+    {
+      "id": "FE-DTS-SAFETY-003",
+      "priority": "P0",
+      "layer": "e2e",
+      "summary": "Required-field failure blocks the confirmation dialog",
+      "tests": [
+        { "file": "tests/dts-ui.spec.ts", "case": "offline DTS draft round-trip and submit protection stay local" }
+      ]
+    },
+    {
+      "id": "FE-DTS-SAFETY-004",
+      "priority": "P0",
+      "layer": "e2e",
+      "summary": "Submit preview includes expected and target node codes",
+      "tests": [
+        { "file": "tests/dts-ui.spec.ts", "case": "offline DTS draft round-trip and submit protection stay local" }
+      ]
+    },
+    {
+      "id": "FE-DTS-SAFETY-005",
+      "priority": "P0",
+      "layer": "e2e",
+      "summary": "Browser tests block unmatched API requests by default",
+      "tests": [
+        { "file": "tests/dt-ui.spec.ts", "case": "DT frontend launches through /api/dt and renders the returned report" },
+        { "file": "tests/dts-ui.spec.ts", "case": "offline DTS frontend covers real cascaded fields and dependent clearing" }
+      ]
+    },
+    {
+      "id": "FE-DTS-SAFETY-006",
+      "priority": "P0",
+      "layer": "e2e",
+      "summary": "Mocked production path saves and executes each operation exactly once",
+      "tests": [
+        { "file": "tests/dts-ui.spec.ts", "case": "mocked DTS production path saves and executes each operation exactly once" }
+      ]
+    },
+    {
+      "id": "FE-DTS-SAFETY-007",
+      "priority": "P0",
+      "layer": "e2e",
+      "summary": "Injected 429 failures do not duplicate production mutations",
+      "tests": [
+        { "file": "tests/dts-ui.spec.ts", "case": "mocked DTS 429 failures do not retry drafts or formal execution" }
+      ]
+    },
+    {
+      "id": "FE-DTS-INFRA-001",
+      "priority": "P0",
+      "layer": "unit",
+      "summary": "Development and Playwright Vite dependency caches remain isolated",
+      "tests": [
+        { "file": "tests/frontend-dt-infrastructure.test.mjs", "case": "frontend DT infrastructure keeps development and Playwright Vite caches isolated" }
+      ]
+    },
+    {
+      "id": "FE-DTS-INFRA-002",
+      "priority": "P1",
+      "layer": "unit",
+      "summary": "DT UI test data is repository-owned rather than mutable production data",
+      "tests": [
+        { "file": "tests/frontend-dt-infrastructure.test.mjs", "case": "DT UI test data is repository-owned rather than a mutable production record" }
+      ]
+    },
+    {
+      "id": "FE-DTS-INFRA-003",
+      "priority": "P1",
+      "layer": "unit",
+      "summary": "Automated DT runs beside a manual Vite dev server",
+      "tests": [
+        { "file": "tests/frontend-dt-infrastructure.test.mjs", "case": "frontend DT infrastructure runs beside a manual Vite dev server" }
+      ]
+    },
+    {
+      "id": "FE-DTS-SEARCH-003",
+      "priority": "P0",
+      "layer": "e2e",
+      "summary": "Display dynamically loaded labels and submit business codes",
+      "tests": [
+        { "file": "tests/dts-ui.spec.ts", "case": "dynamic option labels stay visible while the preview submits only codes" }
+      ]
+    },
+    {
+      "id": "FE-DTS-EXECUTE-001",
+      "priority": "P0",
+      "layer": "bridge-contract",
+      "summary": "Bridge translates draft and formal execution into the real MCP positional schema",
+      "tests": [
+        { "file": "tests/test_dts.py", "case": "test_related_info_transition_config_draft_and_execute_boundaries" },
+        { "file": "tests/test_dts.py", "case": "test_dynamic_config_preserves_explicit_values_and_current_node_draft" }
+      ]
+    },
+    {
+      "id": "FE-DTS-EXECUTE-002",
+      "priority": "P0",
+      "layer": "bridge-contract",
+      "summary": "Block missing or stale actions before submission and recheck the current workflow",
+      "tests": [
+        { "file": "tests/test_dts.py", "case": "test_revalidates_ticket_before_writing_draft_or_transition" },
+        { "file": "tests/dts-ui.spec.ts", "case": "clearing the selected event blocks execution until another event is chosen" }
+      ]
+    }
+  ]
+}

@@ -50,6 +50,32 @@ export function evaluateFields(fields: DtsFieldSchema[], values: Record<string, 
   })
 }
 
+export function buildDependencyArguments(
+  fieldKey: string,
+  parentFields: string[],
+  parentValues: unknown[],
+  productType = 'PBI',
+  parentValueKey = '',
+): Record<string, unknown> {
+  return {
+    arg0: fieldKey,
+    arg1: parentFields.map((parent, index) => ({
+      dependencyKey: parent,
+      dependencyValue: parentValues[index] ?? '',
+      productType,
+    })),
+    arg2: parentValueKey,
+  }
+}
+
+export function hasCompleteDependencyParentValues(parentFields: string[], parentValues: unknown[]): boolean {
+  if (!parentFields.length) return false
+  return parentFields.every((_field, index) => {
+    const value = parentValues[index]
+    return value !== undefined && value !== null && value !== ''
+  })
+}
+
 export interface DraftMergeResult {
   values: Record<string, unknown>
   applied: boolean
@@ -120,6 +146,25 @@ export function mergeDraftValues(
   return { values: merged, applied: true, conflicts, mismatchReason }
 }
 
+export function normalizeCascadeValues(
+  fields: EvaluatedField[] | DtsFieldSchema[],
+  values: Record<string, unknown>,
+): Record<string, unknown> {
+  const next = { ...values }
+  for (const field of fields) {
+    if (field.control !== 'cascade' || !field.cascadeKeys?.length) continue
+    const current = next[field.fieldId]
+    next[field.fieldId] = field.cascadeKeys.map(key => {
+      const item = Array.isArray(current) ? current.find(entry => entry?.key === key) : undefined
+      const raw = item ? item.value : next[key]
+      const value = raw === undefined || raw === '' ? null : raw
+      next[key] = value
+      return { ...item, key, value }
+    })
+  }
+  return next
+}
+
 export function normalizeTimestamp(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value) && value > 1e11) {
     return Math.trunc(value)
@@ -144,7 +189,16 @@ export function isFieldFilled(field: EvaluatedField, value: unknown, bodies?: Te
     case 'cascade': {
       if (!Array.isArray(value) || value.length === 0) return false
       const items = value as DtsCascadeItem[]
-      return items.some(item => item && typeof item.key === 'string' && item.value !== null && item.value !== '')
+      const keys = field.cascadeKeys ?? items.map(item => item.key)
+      const requiredKeys = keys.filter(key => {
+        const dependency = field.cascadeDependencies?.[key]
+        return dependency ? dependency.required : field.required
+      })
+      const filledKeys = new Set(items
+        .filter(item => item && typeof item.key === 'string' && item.value != null && item.value !== '')
+        .map(item => item.key))
+      const keysToCheck = requiredKeys.length ? requiredKeys : keys
+      return keysToCheck.length > 0 && keysToCheck.every(key => filledKeys.has(key))
     }
     case 'date':
       return normalizeTimestamp(value) !== null
@@ -212,7 +266,10 @@ export function validateTransition(
       }
     }
 
-    if (field.required && !isFieldFilled(field, val, options.templateBodies)) {
+    const partialCascade = field.control === 'cascade' && Array.isArray(val)
+      && val.some(item => item?.value != null && item.value !== '')
+      && Object.values(field.cascadeDependencies ?? {}).some(level => level.required)
+    if ((field.required || partialCascade) && !isFieldFilled(field, val, options.templateBodies)) {
       issues.push({ fieldId: field.fieldId, section: field.section, message: `请填写必填项：${field.label}（${field.fieldId}）。` })
     }
   }
@@ -238,7 +295,11 @@ export function displayFieldLabel(field: DtsFieldSchema): string {
   return field.label.replace(/（级联）$/, '')
 }
 
-export function formatFieldDisplayValue(field: EvaluatedField, value: unknown): string {
+export function formatFieldDisplayValue(
+  field: EvaluatedField,
+  value: unknown,
+  dynamicOptions: Record<string, DtsFieldOption[]> = {},
+): string {
   if (value === undefined) return '（未填写）'
   if (value === null) return '未指定'
   if (typeof value === 'boolean') {
@@ -252,7 +313,8 @@ export function formatFieldDisplayValue(field: EvaluatedField, value: unknown): 
     const path: string[] = []
     for (const item of items) {
       if (item.value == null || item.value === '') continue
-      const choice = options.find(option => option.key === item.value)
+      const level = dynamicOptions[`${field.fieldId}.${item.key}`] ?? options
+      const choice = level.find(option => option.key === item.value)
       path.push(choice?.label || item.label || '选项名称缺失，请核对')
       options = choice?.children ?? []
     }
@@ -260,7 +322,8 @@ export function formatFieldDisplayValue(field: EvaluatedField, value: unknown): 
   }
   if (field.control === 'select' && typeof value === 'string') {
     if (!value) return '未选择'
-    return field.options.find(option => option.key === value)?.label || '选项名称缺失，请核对'
+    const options = dynamicOptions[field.fieldId] ?? field.options
+    return options.find(option => option.key === value)?.label || '选项名称缺失，请核对'
   }
   if (field.control === 'attachment' && Array.isArray(value)) {
     return `${value.length} 个附件`
@@ -307,6 +370,8 @@ export function serializeDtsPayload(
 
   if (event) {
     dtsInfo.eventNo = event.eventNo
+  } else if (options.draft && values.eventNo === '') {
+    dtsInfo.eventNo = ''
   }
 
   for (const field of fields) {
@@ -351,10 +416,12 @@ export function serializeDtsPayload(
 
     // Include required values, explicit boolean/tristate/null, and non-empty optional values
     const explicitlyCleared = field.control === 'attachment' && Array.isArray(val) && val.length === 0
+    const hasSelectedCascadeValue = field.control === 'cascade' && Array.isArray(serialized)
+      && (serialized as DtsCascadeItem[]).some(item => item.value !== null && item.value !== '')
     const isMeaningful = field.required || explicitlyCleared
       || typeof serialized === 'boolean'
       || serialized === null
-      || (Array.isArray(serialized) && serialized.length > 0)
+      || (Array.isArray(serialized) && (field.control === 'cascade' ? hasSelectedCascadeValue : serialized.length > 0))
       || (typeof serialized === 'string' && serialized.length > 0)
       || typeof serialized === 'number'
 
