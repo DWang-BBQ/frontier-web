@@ -159,7 +159,7 @@ export function DtsDetailDrawer({ task, close, copy, change, onOpenTransition, o
               {copied ? '已复制' : '复制'}
             </button>
             <span className="dts-badge">{isDemo ? '离线样例' : '远端 DTS'}</span>
-            {detail?.hasDraft && !isClosed && <span className="dts-badge" data-tone="warn">存在远端草稿</span>}
+            {detail?.hasDraft && !isClosed && <span className="dts-badge" data-tone="warn">{isDemo ? '有示例草稿' : '存在远端草稿'}</span>}
             <span className="dts-drawer-spacer"/>
             <button type="button" className="work-icon" aria-label="刷新详情" title="重新加载最新状态" onClick={() => void load(activeId)}>
               <RefreshCw size={15}/>
@@ -173,19 +173,22 @@ export function DtsDetailDrawer({ task, close, copy, change, onOpenTransition, o
             </button>
           </div>
 
-          <h2>{displayTitle}</h2>
-
-          <div className="dts-drawer-meta">
-            {(detail?.severityName || task.dtsMeta?.severityName) && (
-              <span className="dts-badge" data-tone="danger">{detail?.severityName || task.dtsMeta?.severityName}</span>
-            )}
-            <span className="dts-badge" data-tone={isClosed ? 'ok' : 'accent'}>
-              {[detail?.statusCode, detail?.statusName || detail?.flowStateName].filter(Boolean).join(' · ') || '状态未知'}
-            </span>
-            {detail?.currentHandler && <span>当前处理人：{detail.currentHandler}</span>}
-            {(detail?.product || detail?.version) && <span>{[detail?.product, detail?.version].filter(Boolean).join(' ')}</span>}
-            {detail?.creator && <span>提单人：{detail.creator}</span>}
-            {detail?.createdAt && <span>{detail.createdAt}</span>}
+          <div className="dts-drawer-summary">
+            <h2>{displayTitle}</h2>
+            <div className="dts-drawer-meta">
+              {(detail?.severityName || task.dtsMeta?.severityName) && (
+                <span className="dts-badge" data-tone="danger">{detail?.severityName || task.dtsMeta?.severityName}</span>
+              )}
+              <span className="dts-badge" data-tone={isClosed ? 'ok' : 'accent'}>
+                {[detail?.statusCode, detail?.statusName || detail?.flowStateName].filter(Boolean).join(' · ') || '状态未知'}
+              </span>
+              {(detail?.product || detail?.version) && <span>{[detail?.product, detail?.version].filter(Boolean).join(' ')}</span>}
+            </div>
+            <div className="dts-drawer-people">
+              {detail?.currentHandler && <span>当前处理人 <strong>{detail.currentHandler}</strong></span>}
+              {detail?.creator && <span>提单人 <strong>{detail.creator}</strong></span>}
+              {detail?.createdAt && <time>{detail.createdAt}</time>}
+            </div>
           </div>
 
           <div className="dts-drawer-tabs" role="tablist" aria-label="DTS 详情页签">

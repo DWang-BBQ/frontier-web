@@ -66,14 +66,14 @@ export function DtsTicketRow({ task: t, change, open, copy, onOpenTransition }: 
           </div>
         </div>
 
-        <button type="button" className="dts-title-btn" onClick={() => open(t.id)}>
+        <button type="button" className="dts-title-btn" title={t.title} onClick={() => open(t.id)}>
           <strong>{t.title}</strong>
         </button>
 
         <div className="dts-row-foot">
           <div className="dts-row-meta">
             {productVersion && <span>{productVersion}</span>}
-            {meta?.handler && <code>{meta.handler}</code>}
+            {meta?.handler && <span>处理人 <code>{meta.handler}</code></span>}
           </div>
           <div className="dts-row-ops">
             <MarkButton kind="watch" task={t} change={change}/>

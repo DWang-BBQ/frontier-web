@@ -1,6 +1,6 @@
 import {
   AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Copy, ExternalLink,
-  FilePlus2, FileText, Paperclip, RefreshCw, Save, Trash2, X,
+  FilePlus2, FileText, Paperclip, PanelLeftClose, PanelLeftOpen, RefreshCw, Save, Trash2, X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { executeDtsTicket, fetchDtsDetail, fetchDtsTransitionConfig, saveDtsDraft } from './api'
@@ -444,6 +444,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
             className="dts-input"
             disabled={disabled}
             value={typeof val === 'string' ? val : ''}
+            title={typeof val === 'string' ? val : undefined}
             placeholder={field.placeholder || '姓名 工号（多人用英文分号分隔）'}
             onChange={e => updateField(field.fieldId, e.target.value)}
           />
@@ -679,6 +680,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
       <input
         type={field.control === 'date' ? 'date' : 'text'}
         className="dts-input"
+        title={typeof val === 'string' ? val : undefined}
         disabled={disabled}
         placeholder={field.placeholder}
         value={typeof val === 'string' ? val : ''}
@@ -696,7 +698,7 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
     const showEvidenceBar = field.fieldId === 'sTestReport' && config?.currentNodeCode === 'DTS009' && selectedEvent?.eventNo === 'DTSE0910' && values.bIsNoModify === false
 
     return (
-      <div key={field.fieldId} id={`dts-field-${field.fieldId}`} className="dts-field">
+      <div key={field.fieldId} id={`dts-field-${field.fieldId}`} className="dts-field" data-control={field.control}>
         <div className="dts-field-head">
           <div className="dts-field-label" title={field.fieldId}>
             <span>{displayFieldLabel(field)}</span>
@@ -779,17 +781,20 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
           <button type="button" className="dts-ws-back" onClick={handleBackClick}>
             <ArrowLeft size={15}/>返回列表
           </button>
-          <code className="dts-id-code">{dtsNo}</code>
-          <button type="button" className="dts-copy-btn" onClick={handleCopyId} aria-label={`复制单号 ${dtsNo}`}>
-            {copied ? <Check size={12}/> : <Copy size={12}/>}
-            {copied ? '已复制' : '复制'}
-          </button>
+          <div className="dts-id-group">
+            <code className="dts-id-code">{dtsNo}</code>
+            <button type="button" className="dts-copy-btn" onClick={handleCopyId} aria-label={`复制单号 ${dtsNo}`}>
+              {copied ? <Check size={12}/> : <Copy size={12}/>}
+              {copied ? '已复制' : '复制'}
+            </button>
+          </div>
           {config?.isDemo && <span className="dts-badge">离线演示模式</span>}
           {dirty ? <span className="dts-badge" data-tone="warn">有未保存的修改</span>
             : draftMeta.applied ? <span className="dts-badge" data-tone="ok">已同步草稿</span> : null}
         </div>
         <div className="dts-ws-bar-right">
           <button type="button" className="dts-op-btn dts-focus-toggle" aria-pressed={focused} onClick={() => setFocused(!focused)}>
+            {focused ? <PanelLeftOpen size={15}/> : <PanelLeftClose size={15}/>}
             {focused ? '显示原单' : '专注填写'}
           </button>
           <button type="button" className="dts-op-btn" onClick={() => void loadConfig()} disabled={loading || dirty || savingDraft || executing} title={dirty ? '请先保存草稿，避免丢失修改' : undefined}>
@@ -868,20 +873,20 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
 
             {activeReference && (
               <>
-                <div style={{ marginBottom: 12 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+                <div className="dts-ref-heading">
+                  <div className="dts-badges">
                     <code className="dts-id-code">{activeReference.id}</code>
                     <span className="dts-badge">{activeReference.statusCode || activeReference.flowStateName}</span>
                     {refTab === 'history' && <span className="dts-badge">仅对照 · 不复制结论</span>}
                   </div>
-                  <div style={{ fontSize: 13.5, fontWeight: 560, lineHeight: 1.5 }}>{activeReference.title}</div>
+                  <h2>{activeReference.title}</h2>
                 </div>
 
                 <details className="dts-ref-acc" open>
                   <summary><span>问题现象与操作步骤</span><FileText size={13}/></summary>
                   <div className="dts-ref-acc-body">
-                    <div className="dts-field-help" style={{ marginBottom: 8 }}>
-                      复现条件：{activeReference.recurrenceCondition || '未单独填写'}
+                    <div className="dts-ref-condition">
+                      <strong>复现条件</strong>{activeReference.recurrenceCondition || '未单独填写'}
                     </div>
                     <SafeHtml html={activeReference.detailDesc} dtsNo={activeReference.id}/>
                   </div>
@@ -964,15 +969,24 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
           <section className="dts-ws-editor" aria-label="走单编辑" data-mobile-hidden={mobilePane !== 'edit'}>
             <div className="dts-ws-flow-head">
               <div className="dts-ws-flow-route">
-                <span>{config.currentNodeCode} {config.currentNodeName}</span>
+                <div className="dts-flow-node">
+                  <small>当前节点 <code>{config.currentNodeCode}</code></small>
+                  <strong>{config.currentNodeName}</strong>
+                </div>
                 {selectedEvent && (
                   <>
-                    <ArrowRight size={15} style={{ color: 'var(--accent)' }}/>
-                    <span>{selectedEvent.targetNodeNo} {selectedEvent.targetNodeName}</span>
+                    <ArrowRight size={18} aria-hidden="true"/>
+                    <div className="dts-flow-node">
+                      <small>下一节点 <code>{selectedEvent.targetNodeNo}</code></small>
+                      <strong>{selectedEvent.targetNodeName}</strong>
+                    </div>
                   </>
                 )}
               </div>
-              <span className="dts-field-help">{[config.product, config.version].filter(Boolean).join(' ')}</span>
+              <div className="dts-flow-product">
+                <span>{config.product}</span>
+                <code>{config.version}</code>
+              </div>
             </div>
 
             {!config.canEdit && (
@@ -986,7 +1000,9 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
               <div className="dts-ws-banner" data-tone={draftMeta.conflicts.length || draftMeta.mismatchReason ? 'warn' : 'info'}>
                 <CheckCircle2 size={16}/>
                 <div>
-                  <strong>已恢复草稿：</strong>{draftMeta.source}（{draftMeta.updatedAt}），请逐项核对内容。
+                  <strong>已恢复草稿</strong> · {draftMeta.source}
+                  {draftMeta.updatedAt && <time> · {draftMeta.updatedAt}</time>}
+                  <span>，请逐项核对内容。</span>
                   {draftMeta.mismatchReason && <div>{draftMeta.mismatchReason}</div>}
                   {draftMeta.conflicts.length > 0 && (
                     <div>以下字段与初始值不同，当前显示草稿内容，请核对{draftMeta.conflicts.join('、')}。</div>
@@ -1003,8 +1019,13 @@ export function DtsTransitionWorkspace({ dtsNo, copy, notify, onBack, onAfterSav
 
             <section className="dts-quick">
               <div className="dts-quick-head">
-                <strong>{quickOpen ? '流转信息' : [selectedEvent?.label.replace(/^DTSE\d+\s*·\s*/, ''), values.sHandlers,
-                  values.bIsNoModify === false ? '有代码修改' : values.bIsNoModify === true ? '无需修改代码' : ''].filter(Boolean).join(' · ')}</strong>
+                {quickOpen ? <strong>流转信息</strong> : (
+                  <dl className="dts-quick-summary">
+                    <div><dt>处理方式</dt><dd>{selectedEvent?.label.replace(/^DTSE\d+\s*·\s*/, '') || '未选择'}</dd></div>
+                    {!!values.sHandlers && <div><dt>下一步处理人</dt><dd>{String(values.sHandlers)}</dd></div>}
+                    {typeof values.bIsNoModify === 'boolean' && <div><dt>代码修改情况</dt><dd>{values.bIsNoModify ? '无需修改代码' : '有代码修改'}</dd></div>}
+                  </dl>
+                )}
                 <button type="button" className="dts-copy-btn" aria-expanded={quickOpen}
                   disabled={quickOpen && incomplete && config.canEdit} onClick={() => setQuickOpen(!quickOpen)}>
                   {quickOpen ? config.canEdit ? '完成快填' : '收起' : '调整'}
