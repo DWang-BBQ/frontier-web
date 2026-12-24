@@ -292,7 +292,13 @@ def _field_control(field: dict[str, Any]) -> str:
         if validator == "booleanType":
             return "boolean"
         contains = field.get("contains") if isinstance(field.get("contains"), list) else []
-        return "cascade" if contains else ("select" if field_type == "select" else "unknown")
+        if contains:
+            return "cascade"
+        if field.get("options") or field.get("cfSearcherType"):
+            return "select"
+        return "select" if field_type == "select" else "unknown"
+    if field.get("options") or field.get("cfSearcherType"):
+        return "select"
     return "unknown"
 
 

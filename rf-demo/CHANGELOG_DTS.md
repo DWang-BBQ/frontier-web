@@ -1,5 +1,12 @@
 # DTS 走单与 DT 回归更新
 
+## 2026-12-23 · 生产字段兜底
+
+- Bridge 在上游返回未知字段类型时，若字段带有静态选项或搜索元数据，则降级为可编辑下拉控件，不再误判为未适配并阻断提交。
+- 覆盖 `impactOfCustomerInterfaceChanges` 与 `sReleaseByDeveloper` 两类生产字段，保留原有字段、选项与依赖元数据。
+
+**验证**　新增 Bridge 回归 `test_unknown_fields_fallback_to_select_when_options_or_searcher_exist`，并通过 DTS 统一 DT、静态检查与构建。未向生产环境写入单据。
+
 ## 2026-12-22 · 前端显示优化
 
 | 页面 | 变化 |

@@ -372,6 +372,40 @@ class DtsBridgeTest(unittest.TestCase):
             self.assertEqual(config["initialValues"]["notes"], "initial")
             self.assertEqual(config["draft"]["values"], ticket["currentNodeData"]["draft"]["values"])
 
+    def test_unknown_fields_fallback_to_select_when_options_or_searcher_exist(self):
+        ticket = {
+            "flowState": "FS00",
+            "currentNodeData": {
+                "nodeNo": "DTS009",
+                "eventList": [{"eventNo": "submit", "targetNodeNo": "DTS010"}],
+                "currentNodeFields": [
+                    {
+                        "fieldId": "impactOfCustomerInterfaceChanges",
+                        "name": "客户界面变更影响",
+                        "fieldType": "legacy_radio",
+                        "options": [{"key": "none", "name": "无影响"}],
+                    },
+                    {
+                        "fieldId": "sReleaseByDeveloper",
+                        "name": "缺陷引入子版本",
+                        "fieldType": "limit_product_select",
+                        "validatorType": "regExp",
+                        "validator": "^[;,a-zA-Z0-9_-]*$|^\\*$",
+                        "options": [],
+                        "contains": [],
+                        "cfSearcherType": "PBI",
+                    },
+                ],
+            },
+        }
+        with _dts_env(), patch("bridge.dts.service.DtsMcpClient._call", return_value=ticket):
+            client = self._client({})
+            result = client.get(f"{API}/DTS-MOCK/transition-config")
+            self.assertEqual(result.status_code, 200, result.text)
+            fields = {item["fieldId"]: item for item in result.json()["fields"]}
+            self.assertEqual(fields["impactOfCustomerInterfaceChanges"]["control"], "select")
+            self.assertEqual(fields["sReleaseByDeveloper"]["control"], "select")
+
     def test_validates_query_and_maps_upstream_errors(self):
         config = {"dts": {"url": "https://mcp.example.com/dts", "token": "tok"}}
         with _dts_env():

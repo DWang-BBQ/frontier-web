@@ -36,6 +36,7 @@ This matrix is the execution-oriented traceability source for the DTS frontend. 
 | FE-DTS-INFRA-003 | Automated DT runs beside a manual Vite dev server | P1 | Unit | Offline | `tests/frontend-dt-infrastructure.test.mjs` |
 | FE-DTS-EXECUTE-001 | Bridge translates draft and formal execution into the real MCP positional schema | P0 | Bridge Contract | Offline | `tests/test_dts.py` |
 | FE-DTS-EXECUTE-002 | Missing or stale actions, changed permissions and mismatched targets block submission | P0 | Bridge Contract / E2E | Offline | `tests/test_dts.py` / `tests/dts-ui.spec.ts` |
+| FE-DTS-FIELD-001 | Unknown fields with options or search metadata fall back to select controls | P0 | Bridge Contract | Offline | `tests/test_dts.py` |
 
 Current execution entry points:
 

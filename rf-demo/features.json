@@ -302,6 +302,15 @@
         { "file": "tests/test_dts.py", "case": "test_revalidates_ticket_before_writing_draft_or_transition" },
         { "file": "tests/dts-ui.spec.ts", "case": "clearing the selected event blocks execution until another event is chosen" }
       ]
+    },
+    {
+      "id": "FE-DTS-FIELD-001",
+      "priority": "P0",
+      "layer": "bridge-contract",
+      "summary": "Unknown fields with options or search metadata fall back to select controls",
+      "tests": [
+        { "file": "tests/test_dts.py", "case": "test_unknown_fields_fallback_to_select_when_options_or_searcher_exist" }
+      ]
     }
   ]
 }
